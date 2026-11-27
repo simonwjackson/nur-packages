@@ -1,0 +1,4 @@
+# Apply order. One patch file per line; blank lines and # lines are ignored.
+startup-flags-fps-counter.patch
+start-in-latest-save.patch
+window-screen-format.patch

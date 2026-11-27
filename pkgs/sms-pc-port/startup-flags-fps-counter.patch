@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Simon W. Jackson" <simon@simonwjackson.io>
+Date: Fri, 27 Nov 2026 14:39:15 -0700
+Subject: [PATCH] Add one-launch settings flags and a standalone FPS counter
+
+Launchers and scripts can override a setting for one run with
+`--name=value`, without rewriting settings.txt; `sms --help` lists the
+names. Display -> FPS Counter (off by default, or `--fps_counter=on`)
+shows the game frame rate without opening the performance overlay.
+
+Drop this patch when the PR merges.
+
+Forwarded: https://github.com/chasem-dev/sms-pc-port/pull/418
+Reason: temporary
+Last-Update: 2026-11-27
+Assisted-by: OpenAI ChatGPT
+---
+ platform/gx/src/gx_counter_layout.h | 14 +++++++
+ platform/gx/src/gx_internal.h       |  2 +
+ platform/gx/src/gx_overlay.cpp      | 32 ++++++++++++++-
+ platform/gx/src/gx_settings.cpp     |  7 ++++
+ platform/misc/port_settings.cpp     |  2 +-
+ platform/port_runtime.cpp           | 62 ++++++++++++++++++++++++-----
+ settings.txt                        |  3 ++
+ tools/regress/startup_flags.py      | 17 ++++++++
+ 8 files changed, 128 insertions(+), 11 deletions(-)
+ create mode 100644 platform/gx/src/gx_counter_layout.h
+ create mode 100644 tools/regress/startup_flags.py
+
+diff --git a/platform/gx/src/gx_counter_layout.h b/platform/gx/src/gx_counter_layout.h
+new file mode 100644
+index 0000000..33cf90c
+--- /dev/null
++++ b/platform/gx/src/gx_counter_layout.h
+@@ -0,0 +1,14 @@
++#pragma once
++#include <algorithm>
++
++namespace gx {
++struct CounterLayout { int x, y, scale; };
++inline CounterLayout counterLayout(int width, int height, int w, int h) {
++    // Use the debug panel's 8-pixel inset. The readout is one line, capped
++    // at two font pixels per bitmap pixel so it stays smaller than the HUD.
++    constexpr int inset = 8;
++    int scale = height >= 720 && 2 * (w + inset) <= width ? 2 : 1;
++    return {std::min(inset, std::max(0, width - w * scale)),
++            std::min(inset, std::max(0, height - h * scale)), scale};
++}
++} // namespace gx
+diff --git a/platform/gx/src/gx_internal.h b/platform/gx/src/gx_internal.h
+index 1eccf36..5eea26f 100644
+--- a/platform/gx/src/gx_internal.h
++++ b/platform/gx/src/gx_internal.h
+@@ -390,6 +390,8 @@ void shaderPrepareStage(int stage);  // while a stage loads: its programs (the w
+ // ---------------------------------------------------------------- overlay panels
+ // Each slot keeps its own texture, so panels drawn in the same frame keep their
+ // cached bitmaps. GXPC_DrawOverlay draws the debug overlay's slot.
++bool fpsCounterEnabled();
++void setFpsCounter(bool);
+ enum OverlaySlot {
+     OVERLAY_DEBUG,
+     OVERLAY_CHEAT_MENU,
+diff --git a/platform/gx/src/gx_overlay.cpp b/platform/gx/src/gx_overlay.cpp
+index 260569e..08db078 100644
+--- a/platform/gx/src/gx_overlay.cpp
++++ b/platform/gx/src/gx_overlay.cpp
+@@ -4,6 +4,7 @@
+ // Text is rasterised on the CPU with stb_easy_font and blended on top of the
+ // presented frame (GXPC_DrawOverlay), so it touches no game-visible GL state.
+ #include "gx_internal.h"
++#include "gx_counter_layout.h"
+ #include "gl_funcs.h"
+ #include "sms_gx/gx_pc.h"
+ 
+@@ -20,6 +21,7 @@
+ namespace {
+ 
+ bool s_visible = false;
++bool s_counter = false;
+ bool s_panelDirty = true;
+ const int kSpeeds[] = {1, 2, 4, 10};
+ std::atomic<int> s_speedIndex(0);
+@@ -88,6 +90,8 @@ std::string s_renderer;
+ }  // namespace
+ 
+ namespace gx {
++bool fpsCounterEnabled() { return s_counter; }
++void setFpsCounter(bool enabled) { s_counter = enabled; s_panelDirty = true; }
+ void invalidateOverlay() {
+     s_panelDirty = true;
+     s_renderer.clear();
+@@ -142,11 +146,37 @@ void GXPC_OverlayDraw(int winW, int winH) {
+     static bool s_envChecked = false;
+     if (!s_envChecked) {  // SMS_OVERLAY=1: start with the overlay open
+         s_envChecked = true;
++        const char* counter = getenv("SMS_FPS_COUNTER");
++        s_counter = counter && !strcmp(counter, "1");
+         const char* e = getenv("SMS_OVERLAY");
+         if (e && *e && strcmp(e, "0") != 0 && !s_visible) GXPC_OverlayToggle();
+     }
+     s_clock.shownFrames++;
+-    if (!s_visible) return;
++    if (!s_visible) {
++        if (s_counter && s_clock.fps > 0) {
++            static double lastFps = 0;
++            static std::vector<uint8_t> pixels;
++            static int w, h;
++            const uint8_t* upload = nullptr;
++            if (s_panelDirty || lastFps != s_clock.fps) {
++                lastFps = s_clock.fps;
++                char text[32];
++                snprintf(text, sizeof text, "%.1f FPS", lastFps);
++                const int pad = 4; // same font and inset as the performance overlay
++                w = gx::overlayTextWidth(text) + pad * 2;
++                h = stb_easy_font_height(text) + pad * 2;
++                pixels.resize(size_t(w) * h * 4);
++                const uint8_t bg[] = {16, 16, 24, 128}, fg[] = {255, 220, 64, 255};
++                gx::overlayFillRect(pixels, w, h, 0, 0, w, h, bg);
++                gx::overlayText(pixels, w, h, pad, pad, text, fg);
++                upload = pixels.data();
++                s_panelDirty = false;
++            }
++            const auto layout = gx::counterLayout(winW, winH, w, h);
++            GXPC_DrawOverlay(upload, w, h, layout.x, layout.y, layout.scale, winW, winH);
++        }
++        return;
++    }
+     if (s_renderer.empty()) {
+         const char* r = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+         s_renderer = r ? r : "?";
+diff --git a/platform/gx/src/gx_settings.cpp b/platform/gx/src/gx_settings.cpp
+index 7e2edad..e217438 100644
+--- a/platform/gx/src/gx_settings.cpp
++++ b/platform/gx/src/gx_settings.cpp
+@@ -38,6 +38,7 @@ enum Id {
+     GAME_GAMMA,
+     DISPLAY_GAMMA,
+     VSYNC,
++    FPS_COUNTER,
+     OVERLAY,
+     MOUSE_LOOK,
+     RAW_MOUSE,
+@@ -211,6 +212,7 @@ void build() {
+         else snprintf(out, n, "%.3g", double(v));
+     });
+     listNames(VSYNC, {"Off", "On", "Adaptive"});
++    listNames(FPS_COUNTER, {"Off", "On"});
+     listNames(OVERLAY, {"Off", "On"});
+     listNames(MOUSE_LOOK, {"Off", "On"});
+     listNames(RAW_MOUSE, {"Off", "On"});
+@@ -254,6 +256,7 @@ int available(int id) {
+     case FULLSCREEN:
+     case FULLSCREEN_TYPE:
+     case VSYNC:
++    case FPS_COUNTER:
+     case OVERLAY:
+     case MOUSE_LOOK: return platformHasWindow();
+     case RAW_MOUSE: return platformHasWindow() && platformRawMouseMatters();  // Windows and X11
+@@ -292,6 +295,7 @@ int get(int id) {
+     case GAME_GAMMA: return nearest(c, post.gameGamma);
+     case DISPLAY_GAMMA: return nearest(c, post.displayGamma);
+     case VSYNC: return platformVsync() < 0 ? 2 : std::min(platformVsync(), 1);
++    case FPS_COUNTER: return fpsCounterEnabled() ? 1 : 0;
+     case OVERLAY: return GXPC_OverlayVisible() ? 1 : 0;
+     case MOUSE_LOOK: return platformMouseLook() ? 1 : 0;
+     case RAW_MOUSE: return platformRawMouse() ? 1 : 0;
+@@ -362,6 +366,7 @@ int set(int id, int value) {
+         case DISPLAY_GAMMA: post.displayGamma = v; break;
+         case ASPECT: post.aspect = int(v + 0.5f); break;
+         case VSYNC: ok = platformSetVsync(v >= 1.5f ? -1 : int(v + 0.5f)); return;
++        case FPS_COUNTER: setFpsCounter(v >= 0.5f); return;
+         case OVERLAY:
+             if ((v >= 0.5f) != (GXPC_OverlayVisible() != 0)) GXPC_OverlayToggle();
+             return;
+@@ -431,6 +436,8 @@ const PortSetting* gx_port_settings(int* count) {
+                            "Your display's gamma, for TV Gamma. sRGB suits most PC monitors."),
+         row<VSYNC>("vsync", PORT_SETTINGS_PAGE_DISPLAY, 90, "V-Sync",
+                    "Waits for the display. No tearing, but it can hold the frame rate down."),
++        row<FPS_COUNTER>("fpsCounter", PORT_SETTINGS_PAGE_DISPLAY, 99, "FPS Counter",
++                         "Shows game frames per second without opening the performance overlay."),
+         row<OVERLAY>("overlay", PORT_SETTINGS_PAGE_DISPLAY, 100, "Performance Overlay",
+                      "Shows the frame rate and where the time goes. The backtick key does this too."),
+         row<MOUSE_LOOK>("mouseCamera", PORT_SETTINGS_PAGE_GAMEPLAY, 80, "Mouse Look",
+diff --git a/platform/misc/port_settings.cpp b/platform/misc/port_settings.cpp
+index 129fad5..87a5cca 100644
+--- a/platform/misc/port_settings.cpp
++++ b/platform/misc/port_settings.cpp
+@@ -189,7 +189,7 @@ const Words kWords[] = {
+                    {"Steam Deck", "\"steamdeck\""}, {"Nintendo", "\"nintendo\""}}},
+ };
+ // Off and On, as false and true.
+-const char* const kSwitches[] = {"mpCollision", "fxaa", "heatHaze", "textures", "shaderWarmup", "fullscreen", "hudEdges", "overlay", "hdr",
++const char* const kSwitches[] = {"mpCollision", "fxaa", "heatHaze", "textures", "shaderWarmup", "fullscreen", "hudEdges", "overlay", "fpsCounter", "hdr",
+                                  "hdrCalibration", "skipMovies", "invertCameraX", "invertCameraY", "freeCamera", "mouseCamera",
+                                  "closeCameraMouse", "cstickOrbit", "rawMouse", "invertFluddAimY", "preciseTimer"};
+ // Whole numbers, as shown; Off is 0.
+diff --git a/platform/port_runtime.cpp b/platform/port_runtime.cpp
+index a9901a3..32c3bcf 100644
+--- a/platform/port_runtime.cpp
++++ b/platform/port_runtime.cpp
+@@ -879,6 +879,7 @@ static const struct {
+ 	{ "soft_trigger", "SMS_SOFT_TRIGGER" }, // L_SOFT / R_SOFT press depth, percent
+ 	{ "stick_deadzone", "SMS_STICK_DEADZONE" }, // controller sticks' dead zone, percent of their travel (15)
+ 	{ "fludd_trigger", "SMS_FLUDD_TRIGGER" }, // DualSense R2 resistance while Mario has FLUDD, percent (0: off)
++	{ "fps_counter", "SMS_FPS_COUNTER" },
+ 	{ "overlay", "SMS_OVERLAY" },
+ 	{ "save_dir", "SMS_SAVE_DIR" },
+ 	{ "save_state_dir", "SMS_SAVE_STATE_DIR" },
+@@ -899,6 +900,55 @@ static const struct {
+ 	{ "rumble_strength", "SMS_RUMBLE_STRENGTH" },     // percent
+ };
+ 
++static const char* setting_env(const char* key, size_t length)
++{
++	for (const auto& setting : kSettings)
++		if (strlen(setting.name) == length && !strncmp(setting.name, key, length))
++			return setting.env;
++	return NULL;
++}
++
++static const char* setting_value(const char* value)
++{
++	if (!strcmp(value, "on") || !strcmp(value, "yes") || !strcmp(value, "true"))
++		return "1";
++	if (!strcmp(value, "off") || !strcmp(value, "no") || !strcmp(value, "false"))
++		return "0";
++	return value;
++}
++
++static void apply_setting_flags(int argc, char** argv)
++{
++	for (int i = 1; i < argc; ++i) {
++		if (!strcmp(argv[i], "--help")) {
++			puts("Usage: sms [options] [disc image]\n"
++			     "  --help  --headless  --window  --vsync  --vulkan  --opengl  --display-info\n"
++			     "One-launch settings (override environment and settings.txt):");
++			for (const auto& setting : kSettings)
++				printf("  --%s=value\n", setting.name);
++			exit(0);
++		}
++		if (strncmp(argv[i], "--", 2))
++			continue;
++		const char* key = argv[i] + 2;
++		const char* eq = strchr(key, '=');
++		if (!eq)
++			continue; // leave the renderer's switches alone
++		const char* env = setting_env(key, eq - key);
++		if (!env || !eq[1]) {
++			fprintf(stderr, "Invalid setting: %s (see --help)\n", argv[i]);
++			exit(2);
++		}
++		const char* value = setting_value(eq + 1);
++		if (!strcmp(env, "SMS_TEXTURE_PACKS") && !strcmp(value, "1"))
++			value = ""; // the built-in search path, not a directory named 1
++		if (port_setenv(env, value, 1)) {
++			fprintf(stderr, "Could not apply %s\n", argv[i]);
++			exit(2);
++		}
++	}
++}
++
+ static void load_settings()
+ {
+ 	const char* path = getenv("SMS_SETTINGS");
+@@ -940,19 +990,12 @@ static void load_settings()
+ 			while (c > v && (c[-1] == ' ' || c[-1] == '\t'))
+ 				*--c = 0;
+ 		}
+-		const char* env = strncmp(p, "SMS_", 4) == 0 ? p : NULL;
+-		for (size_t i = 0; !env && i < sizeof kSettings / sizeof kSettings[0]; i++)
+-			if (strcmp(p, kSettings[i].name) == 0)
+-				env = kSettings[i].env;
++		const char* env = strncmp(p, "SMS_", 4) == 0 ? p : setting_env(p, strlen(p));
+ 		if (!env) {
+ 			port_log("[port] %s: unknown setting \"%s\"\n", path, p);
+ 			continue;
+ 		}
+-		const char* val = v;
+-		if (!strcmp(v, "on") || !strcmp(v, "yes") || !strcmp(v, "true"))
+-			val = "1";
+-		else if (!strcmp(v, "off") || !strcmp(v, "no") || !strcmp(v, "false"))
+-			val = "0";
++		const char* val = setting_value(v);
+ 		if (!strcmp(env, "SMS_TEXTURE_PACKS") && !strcmp(val, "1"))
+ 			continue; // on: the default folder
+ 		if (!*val || getenv(env))
+@@ -977,6 +1020,7 @@ extern "C" void port_init(int argc, char** argv)
+ 	sms_server_init(argc, argv);
+ #endif
+ 	load_settings();
++	apply_setting_flags(argc, argv);
+ 	pick_glx_vendor();
+ 	if (const char* m = getenv("SMS_SKIP_MOVIES"))
+ 		port_skip_movies = *m && strcmp(m, "0") != 0;
+diff --git a/settings.txt b/settings.txt
+index a49d031..c83e199 100644
+--- a/settings.txt
++++ b/settings.txt
+@@ -221,3 +221,6 @@ frame_rate = 60
+ # Save states (README.md, Save states); default: savestates beside save_dir
+ # save_state_dir = /path/to/save/states/folder
+ # disc_image = /path/to/GMSE01.iso
++
++# Show the game frame rate without the debug overlay.
++# fps_counter = off
+diff --git a/tools/regress/startup_flags.py b/tools/regress/startup_flags.py
+new file mode 100644
+index 0000000..f5d7a08
+--- /dev/null
++++ b/tools/regress/startup_flags.py
+@@ -0,0 +1,17 @@
++"""Check the startup CLI with no disc or display. Usage: python3 startup_flags.py EXE"""
++from pathlib import Path
++import re
++import subprocess
++import sys
++
++exe = Path(sys.argv[1]).resolve()
++settings = Path(__file__).resolve().parents[2] / 'settings.txt'
++original = settings.read_bytes()
++flags = subprocess.check_output([exe, '--help'], text=True)
++names = set(re.findall(r'^#?\s*([a-z][a-z_0-9]*)\s*=', original.decode(), re.M))
++assert names and all(f'--{name}=value' in flags for name in names), names
++for arg in ('--not_a_setting=1', '--volume='):
++    result = subprocess.run([exe, arg], capture_output=True, text=True)
++    assert result.returncode == 2 and arg in result.stderr, result
++assert settings.read_bytes() == original
++print(f'Help covers {len(names)} documented setting names; invalid overrides rejected.')

@@ -1,0 +1,119 @@
+#!/usr/bin/env nix
+#! nix shell nixpkgs#bash nixpkgs#git nixpkgs#gh nixpkgs#coreutils nixpkgs#gnugrep nixpkgs#gnused --command bash
+# export-pr [--describe TEXT] [--author 'Name <email>'] PACKAGE PR
+#
+# Makes pkgs/PACKAGE/<head branch>.patch from upstream pull request PR: the
+# PR's diff squashed into one commit, with its title as the subject, and the
+# DEP-3 fields Forwarded (the PR URL), Reason: temporary and Last-Update,
+# plus the PR commits' Assisted-by trailers.
+#
+# In a throwaway clone of upstream at the pin in upstream.nix, it applies the
+# patches that come before this one in series, merges the PR head on top
+# (a three-way merge, as git am -3 does), and exports the result. A new patch
+# goes at the end of series. Then it checks that the later patches still
+# apply. On a conflict it stops and keeps the clone for you to resolve.
+#
+# The description paragraph comes from --describe, else from the existing
+# patch. Last-Update changes only when the patch's diff changes.
+set -euo pipefail
+
+describe=""
+author=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --describe) describe="$2"; shift 2 ;;
+    --author) author="$2"; shift 2 ;;
+    -h|--help) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "export-pr: unknown option $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 2 ] || { echo "usage: export-pr [--describe TEXT] [--author 'Name <email>'] PACKAGE PR" >&2; exit 2; }
+pkg="$1"; pr="$2"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$root/pkgs/$pkg"
+[ -f "$dir/upstream.nix" ] && [ -f "$dir/series" ] || { echo "export-pr: $dir has no upstream.nix and series" >&2; exit 2; }
+[ -n "$author" ] || author="$(git -C "$root" config user.name) <$(git -C "$root" config user.email)>"
+
+field() {
+  nix eval --raw --impure --expr \
+    "(import $dir/upstream.nix { fetchFromGitHub = _: null; }).$1"
+}
+owner="$(field owner)"; repo="$(field repo)"; rev="$(field rev)"
+
+q() { gh pr view "$pr" -R "$owner/$repo" --json title,state,url,headRefName,headRefOid,headRepository,headRepositoryOwner --jq "$1"; }
+state="$(q .state)"
+[ "$state" = OPEN ] || { echo "export-pr: PR $pr is $state. Drop or rethink the patch; do not export it." >&2; exit 1; }
+title="$(q .title)"; url="$(q .url)"; branch="$(q .headRefName)"; oid="$(q .headRefOid)"
+head_repo="$(q '.headRepositoryOwner.login + "/" + .headRepository.name')"
+name="$branch.patch"
+out="$dir/$name"
+
+mapfile -t series < <(grep -v -e '^#' -e '^[[:space:]]*$' "$dir/series")
+before=(); after=(); seen=0
+for p in "${series[@]}"; do
+  if [ "$p" = "$name" ]; then seen=1
+  elif [ "$seen" = 0 ]; then before+=("$p")
+  else after+=("$p"); fi
+done
+
+work="$(mktemp -d)"
+keep=0
+trap '[ "$keep" = 1 ] || rm -rf "$work"' EXIT
+git clone --quiet --filter=blob:none --no-checkout "https://github.com/$owner/$repo.git" "$work/src"
+cd "$work/src"
+git -c advice.detachedHead=false checkout --quiet --detach "$rev"
+git config rerere.enabled true
+git config user.name "${author% <*}"
+git config user.email "$(sed 's/.*<\(.*\)>.*/\1/' <<<"$author")"
+
+if [ -z "$describe" ] && [ -f "$out" ]; then
+  # The existing description: the message body without its trailer lines.
+  git mailinfo msg /dev/null < "$out" >/dev/null
+  describe="$(grep -v -E '^(Forwarded|Reason|Last-Update|Assisted-by|Applied-Upstream):' msg | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+fi
+[ -n "$describe" ] || { echo "export-pr: new patch; give its description with --describe" >&2; exit 2; }
+
+[ ${#before[@]} -eq 0 ] || git am --quiet -3 "${before[@]/#/$dir/}"
+git fetch --quiet "https://github.com/$head_repo.git" "$oid"
+assisted="$(git log --format='%(trailers:key=Assisted-by,valueonly)' "$rev..$oid" | grep -v '^$' | sort -u || true)"
+if ! git merge --quiet --squash "$oid"; then
+  keep=1
+  echo "export-pr: PR $pr conflicts with the patches before it. Resolve in $work/src, then commit and export by hand." >&2
+  exit 1
+fi
+
+last_update="$(date -u +%Y-%m-%d)"
+{
+  printf '%s\n\n%s\n\nForwarded: %s\nReason: temporary\nLast-Update: %s\n' "$title" "$describe" "$url" "$last_update"
+  while IFS= read -r a; do [ -z "$a" ] || printf 'Assisted-by: %s\n' "$a"; done <<<"$assisted"
+} > "$work/message"
+git commit --quiet --no-verify -F "$work/message" --author="$author"
+git format-patch -1 --stdout --zero-commit --no-signature > "$work/new.patch"
+
+if [ -f "$out" ]; then
+  old_id="$(git patch-id --stable < "$out" | cut -d' ' -f1)"
+  new_id="$(git patch-id --stable < "$work/new.patch" | cut -d' ' -f1)"
+  if [ "$old_id" = "$new_id" ]; then
+    # Same diff: keep the old Last-Update and Date, so an unchanged patch
+    # stays byte-identical.
+    old_update="$(grep -m1 -oP '^Last-Update: \K\S+' "$out" || true)"
+    old_date="$(grep -m1 -oP '^Date: \K.*' "$out" || true)"
+    [ -z "$old_update" ] || sed -i "s/^Last-Update: .*/Last-Update: $old_update/" "$work/message"
+    git commit --quiet --amend --no-verify -F "$work/message" ${old_date:+--date="$old_date"}
+    git format-patch -1 --stdout --zero-commit --no-signature > "$work/new.patch"
+  fi
+fi
+cp "$work/new.patch" "$out"
+[ "$seen" = 1 ] || echo "$name" >> "$dir/series"
+echo "export-pr: wrote ${out#"$root"/} from PR $pr ($head_repo@${oid:0:12})"
+
+if [ ${#after[@]} -gt 0 ]; then
+  if git am --quiet -3 "${after[@]/#/$dir/}"; then
+    echo "export-pr: the later patches still apply: ${after[*]}"
+  else
+    git am --abort
+    echo "export-pr: a later patch no longer applies; run export-pr for it next: ${after[*]}" >&2
+    exit 1
+  fi
+fi

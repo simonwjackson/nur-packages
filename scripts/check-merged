@@ -1,0 +1,47 @@
+#!/usr/bin/env nix
+#! nix shell nixpkgs#bash nixpkgs#gh nixpkgs#jq nixpkgs#coreutils nixpkgs#gnugrep --command bash
+# check-merged [--since YYYY-MM-DD] [--limit N]
+#
+# Lists your merged pull requests in every repository since a date (default:
+# 180 days ago), and reports each patch in pkgs/*/ whose Forwarded: PR is
+# among them. Those patches are ready to drop: delete the file and its line in
+# series, and record Applied-Upstream in that commit.
+#
+# Exit status: 0 when no carried patch has merged, 1 when at least one has.
+set -euo pipefail
+
+since="$(date -u -d '180 days ago' +%Y-%m-%d)"
+limit=500
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --since) since="$2"; shift 2 ;;
+    --limit) limit="$2"; shift 2 ;;
+    -h|--help) sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "check-merged: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "check-merged: --since needs YYYY-MM-DD" >&2; exit 2; }
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# mergedAt is not a JSON field of gh search prs; closedAt is the merge time
+# for a merged PR. The default --limit is 30, so set it.
+merged="$(gh search prs --author=@me --merged --merged-at=">=$since" --limit "$limit" \
+  --json repository,number,url,closedAt)"
+count="$(jq length <<<"$merged")"
+echo "check-merged: $count merged PRs since $since (limit $limit)"
+[ "$count" -lt "$limit" ] || echo "check-merged: the limit was reached; raise --limit" >&2
+
+found=0
+shopt -s nullglob
+for patch in "$root"/pkgs/*/*.patch; do
+  url="$(grep -m1 -oP '^Forwarded: \Khttps://github.com/\S+/pull/[0-9]+' "$patch" || true)"
+  [ -n "$url" ] || continue
+  hit="$(jq -r --arg url "$url" '.[] | select(.url == $url) | .closedAt' <<<"$merged")"
+  if [ -n "$hit" ]; then
+    echo "MERGED      ${patch#"$root"/}  $url  merged $hit"
+    found=1
+  else
+    echo "not merged  ${patch#"$root"/}  $url"
+  fi
+done
+exit "$found"

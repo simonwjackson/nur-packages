@@ -1,0 +1,2246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Simon W. Jackson" <simon@simonwjackson.io>
+Date: Fri, 27 Nov 2026 14:39:15 -0700
+Subject: [PATCH] Fit the window and dock the HUD and menu chrome
+
+The Window screen format fills tall or ultrawide windows with more of
+the world instead of black bars, and the Screen edges HUD position
+moves the HUD and menu hints to the window edges. Both are off by
+default.
+
+Drop this patch when the PR merges.
+
+Forwarded: https://github.com/chasem-dev/sms-pc-port/pull/419
+Reason: temporary
+Last-Update: 2026-11-27
+Assisted-by: OpenAI ChatGPT
+---
+ .github/workflows/window.yml                  |   6 +-
+ CMakeLists.txt                                |   4 +
+ README.md                                     |   5 +-
+ decomp-patches/widescreen-05-guide-map.patch  |   6 +-
+ decomp-patches/zzzzzzzzzzz-window-view.patch  | 116 +++++++
+ .../zzzzzzzzzzzz-window-stage-mask.patch      |  61 ++++
+ .../zzzzzzzzzzzzz-counter-particles.patch     |  65 ++++
+ .../zzzzzzzzzzzzz-edge-groups.patch           |  74 +++++
+ decomp-patches/zzzzzzzzzzzzz-menu-docks.patch | 107 +++++++
+ .../zzzzzzzzzzzzz-window-opening-logo.patch   |  31 ++
+ docs/SCREEN-LAYOUTS.md                        |  53 ++++
+ platform/gx/CMakeLists.txt                    |   4 +
+ platform/gx/include/sms_gx/gx_menu_layout.h   |  13 +
+ platform/gx/include/sms_gx/gx_radar_layout.h  |  11 +
+ platform/gx/src/gx_hud_layout.h               | 100 ++++++
+ platform/gx/src/gx_internal.h                 |   3 +
+ platform/gx/src/gx_platform.cpp               |   2 +
+ platform/gx/src/gx_render.cpp                 | 294 ++++++++++++++----
+ platform/gx/src/gx_settings.cpp               |   4 +-
+ platform/gx/src/gx_settings_extra.cpp         |  37 ++-
+ platform/gx/src/gx_settings_extra.h           |   4 +-
+ platform/gx/src/gx_window_layout.h            |  10 +
+ platform/gx/tests/gx_hudtest.cpp              |  59 ++++
+ platform/gx/tests/gx_windowtest.cpp           |   9 +
+ platform/misc/port_settings.cpp               |   3 +-
+ platform/port_runtime.cpp                     |   2 +-
+ settings.txt                                  |   5 +-
+ src/pause_tracker.cpp                         |   7 +-
+ src/radar.cpp                                 | 133 ++++----
+ src/savestate_menu.cpp                        |  23 +-
+ src/settings_menu.cpp                         |   7 +
+ tools/check_layouts.py                        |  81 +++++
+ tools/extract_icon.py                         |   6 +-
+ 33 files changed, 1185 insertions(+), 160 deletions(-)
+ create mode 100644 decomp-patches/zzzzzzzzzzz-window-view.patch
+ create mode 100644 decomp-patches/zzzzzzzzzzzz-window-stage-mask.patch
+ create mode 100644 decomp-patches/zzzzzzzzzzzzz-counter-particles.patch
+ create mode 100644 decomp-patches/zzzzzzzzzzzzz-edge-groups.patch
+ create mode 100644 decomp-patches/zzzzzzzzzzzzz-menu-docks.patch
+ create mode 100644 decomp-patches/zzzzzzzzzzzzz-window-opening-logo.patch
+ create mode 100644 docs/SCREEN-LAYOUTS.md
+ create mode 100644 platform/gx/include/sms_gx/gx_menu_layout.h
+ create mode 100644 platform/gx/include/sms_gx/gx_radar_layout.h
+ create mode 100644 platform/gx/src/gx_hud_layout.h
+ create mode 100644 platform/gx/tests/gx_hudtest.cpp
+ create mode 100644 tools/check_layouts.py
+
+diff --git a/.github/workflows/window.yml b/.github/workflows/window.yml
+index 9e31afd..b6282f2 100644
+--- a/.github/workflows/window.yml
++++ b/.github/workflows/window.yml
+@@ -55,7 +55,9 @@ jobs:
+           ARCH: ${{ matrix.arch }}
+         run: |
+           cmake -S . -B build/window -DCMAKE_BUILD_TYPE=Release -DSMS_ARCH="$ARCH" -DSMS_GX_BUILD_TESTS=ON
+-          cmake --build build/window --target gx_windowtest gx_windowsmoke gx_borderlesstest sms_thread_cancel_test -j2
++          cmake --build build/window --target gx_windowtest gx_hudtest gx_windowsmoke gx_borderlesstest sms_thread_cancel_test -j2
++      - name: Check screen layout classifications
++        run: ctest --test-dir build/window -R '^sms_screen_layouts$' --output-on-failure
+       - name: Check that a cancelled thread never runs again
+         run: ctest --test-dir build/window -R '^sms_thread_cancel_test$' --output-on-failure --timeout 120
+       - name: Check window placement, fullscreen, and headless rendering
+@@ -81,7 +83,7 @@ jobs:
+           EOF
+           chmod +x "$RUNNER_TEMP/bin/smoke"
+           export PATH="$RUNNER_TEMP/bin:$PATH"
+-          ctest --test-dir build/window/platform/gx -R '^gx_windowtest$' --output-on-failure
++          ctest --test-dir build/window/platform/gx -R '^gx_(windowtest|hudtest)$' --output-on-failure
+           # SDL desktop fullscreen is managed by the desktop window manager.
+           xvfb-run -a -s '-screen 0 1280x800x24' bash -e -c '
+             # This path is used on Windows. Test its SDL calls before the X11
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ae50c7b..a6a4453 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -296,6 +296,10 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SMS_WITH_GX AND SMS_ARCH STREQUAL
+ endif()
+ if(SMS_WITH_GX AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/platform/gx/CMakeLists.txt)
+   add_subdirectory(platform/gx)
++  if(SMS_GX_BUILD_TESTS)
++    enable_testing()
++    add_test(NAME sms_screen_layouts COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_layouts.py")
++  endif()
+ endif()
+ 
+ add_library(sms_game STATIC ${SMS_DECOMP_CXX_SOURCES} ${SMS_DECOMP_C_SOURCES})
+diff --git a/README.md b/README.md
+index 93bbb0c..5388e45 100644
+--- a/README.md
++++ b/README.md
+@@ -132,7 +132,8 @@ Options can be kept in [`settings.txt`](settings.txt) (`resolution = 2`, `textur
+ | `SMS_ASPECT=stretch` | fill the window instead of keeping the picture's shape; `integer` keeps whole multiples of 640x528 |
+ | `SMS_PRESENT_FILTER=sharp` | scale the picture with crisp pixels (`nearest` for none at all; default `bilinear`, which averages when the internal resolution is above the window's; `fsr` upscales a lower internal resolution with AMD FSR 1, sharpened as much as `SMS_SHARPEN` asks; `nis` with NVIDIA Image Scaling, sharpened from NVIDIA's default up as `SMS_SHARPEN` asks) |
+ | `SMS_FSR_MODE=quality` | with `fsr` or `nis`, render at a share of the picture's size on screen and upscale the rest: `native` (100%), `quality` (67%), `balanced` (59%), `performance` (50%) or `ultraperformance` (33%); it sets the internal resolution in place of `SMS_GX_SCALE` |
+-| `SMS_WIDESCREEN=16:9` | widescreen (also `21:9`, `16:10`): a wider view, with the HUD and menus kept 4:3 in the middle; the map screen fills the whole width |
++| `SMS_WIDESCREEN=16:9` | Fixed widescreen (`21:9` and `16:10` also work). `window` fits the drawable and refits as it resizes. The setting applies from the next area. |
++| `SMS_WIDESCREEN_HUD=screen` | Opt-in gameplay HUD docking that keeps HUD groups at normal size. Window adds top and bottom docking in tall windows. Menu headers and hints dock separately from the choices. `centre` is the default; `edges` keeps the original horizontal placement. Also available in Display → HUD Position. |
+ | `SMS_FRAME_RATE=30`, `60`, or `120` | gameplay frame rate: 30 (GameCube native), 60 (port default), or 120 (optional) for the title, file select, episode select and stages; the boot logos and movies stay at 30 |
+ | `SMS_WIDESCREEN_HUD=edges` | with widescreen, move the gameplay HUD's counters to the left edge and the water gauge to the right one, and the pause menu's Shine tracker, save state and settings hints and save state menu (and Eclipse's own HUD-side text) with them |
+ 
+@@ -235,7 +236,7 @@ The counts are the game's: an area's eight episodes and its 100-coin and two oth
+ 
+ `radar = on` in `settings.txt` (`SMS_RADAR=1`) shows a round map at the HUD's top right while a stage plays: the stage close around Mario (25 m to its edge), north up, scrolling as he moves, with an arrow at its centre that turns the way he faces.
+ The stage's Shines and blue coins are on it as the HUD's own icons, at their places whether or not they have appeared yet; a Shine you already have is the pale blue of the game's empty Shine, and a blue coin you have is gone.
+-It hides in cutscenes, conversations and the pause menu. `radar_zoom` sets how far it reaches (in the game's units, 100 a metre) and `radar_size` its size in percent; `radar_place` how it makes room for the life meter at the same corner (`yield`, the default, moves down under it while it is shown; `beside`, `below`, `bottom_left` and `corner` are the others, settings.txt). With `widescreen_hud = edges` it moves to the right edge with the HUD.
++It hides in cutscenes, conversations and the pause menu. `radar_zoom` sets how far it reaches (in the game's units, 100 a metre) and `radar_size` its size in percent; `radar_place` how it makes room for the life meter at the same corner (`yield`, the default, moves down under it while it is shown; `beside`, `below`, `bottom_left` and `corner` are the others, settings.txt). With `widescreen_hud = edges` it moves to the right edge with the HUD. In Screen edges, the small radar reserves space for health and FLUDD even when hidden; Corner and Yield use the Below lane. The radar can move inward or shrink to fit. The full map is unchanged.
+ D-pad up (1 on the keyboard) steps its zoom through 100%, 50%, 25% and 200% of `radar_zoom`, showing the reach under it for a moment.
+ **M**, or a controller's Back (View, Select, Share) button, opens the full map: the whole stage over the dimmed game, as wide as the screen, with the area's name, Mario's arrow and the same Shines and blue coins, to the game's own map screen sounds. The game goes on under it, so Mario can still be steered; the same button closes it. It is the `MAP` control in `bindings.txt`.
+ In multiplayer the other players are smaller white arrows, turning the way each faces; on the radar one beyond its reach waits at its edge, fainter, in their direction, and on the full map each has their name under their arrow.
+diff --git a/decomp-patches/widescreen-05-guide-map.patch b/decomp-patches/widescreen-05-guide-map.patch
+index 943ebe5..06b80a7 100644
+--- a/decomp-patches/widescreen-05-guide-map.patch
++++ b/decomp-patches/widescreen-05-guide-map.patch
+@@ -1,7 +1,7 @@
+ Reason: port: with SMS_WIDESCREEN the map screen (TGuide) fills the wide frame, as the 16:9 map of later releases does, instead of a 4:3 sheet over the live game: its layout is widened as it loads (paper, bands and grid run to the screen edges, extra vertical grid lines are copied from the layout's own, the drawings beside the island move outward), it draws through sms_gx's GXPC_SetWide2D (4:3 scale, centred, past the 4:3 edges), and the cursor reaches the wider edges
+ --- a/src/GC2D/Guide.cpp
+ +++ b/src/GC2D/Guide.cpp
+-@@ -44,6 +44,118 @@
++@@ -44,6 +44,120 @@
+  }
+  #endif
+  
+@@ -9,6 +9,7 @@ Reason: port: with SMS_WIDESCREEN the map screen (TGuide) fills the wide frame,
+ +// SMS_WIDESCREEN (platform): the displayed width over the GameCube's 4:3, 1
+ +// when off.
+ +extern "C" float port_widescreen;
+++extern "C" int GXPC_WindowFormat();
+ +// sms_gx: draw the following 2D at the 4:3 frame's scale, centred, and past
+ +// its edges (0 goes back).
+ +extern "C" void GXPC_SetWide2D(int on);
+@@ -35,7 +36,8 @@ Reason: port: with SMS_WIDESCREEN the map screen (TGuide) fills the wide frame,
+ +		return;
+ +	const int w     = screen->getWidth(); // the 4:3 frame (600 x 480)
+ +	const int h     = screen->getHeight();
+-+	const int extra = (int)(w * (port_widescreen - 1.0f) / 2.0f + 0.999f);
+++	const float wide = GXPC_WindowFormat() ? 4.0f / 3.0f : port_widescreen;
+++	const int extra = (int)(w * (wide - 1.0f) / 2.0f + 0.999f);
+ +	const int shift = extra / 2;
+ +	guide_wide_extra = extra;
+ +
+diff --git a/decomp-patches/zzzzzzzzzzz-window-view.patch b/decomp-patches/zzzzzzzzzzz-window-view.patch
+new file mode 100644
+index 0000000..2ee76fe
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzz-window-view.patch
+@@ -0,0 +1,116 @@
++Reason: port: Window extends the gameplay projection and culling planes together, without changing the camera controller or its authored animation.
++--- a/src/Camera/cameragc.cpp
+++++ b/src/Camera/cameragc.cpp
++@@ -1269,6 +1269,12 @@
++ 		for (int i = 0; i < 4; ++i)
++ 			for (int j = 0; j < 4; ++j)
++ 				graphics->mProjMtx.mMtx[i][j] = unk16C[i][j];
+++#ifdef TARGET_PC
+++		// Keep the camera controller's authored FOV, also during demo animation.
+++		// Widen the vertical tangent only in the projection used for drawing.
+++		graphics->mProjMtx.mMtx[0][0] /= GXPC_HorizontalGain();
+++		graphics->mProjMtx.mMtx[1][1] /= GXPC_VerticalGain();
+++#endif
++ 		graphics->setViewMtx(unk1EC);
++ 		graphics->mNearPlane = mNear;
++ 		graphics->mFarPlane  = mFar;
++--- a/src/Camera/cameragc.cpp
+++++ b/src/Camera/cameragc.cpp
++@@ -1,3 +1,7 @@
+++#ifdef TARGET_PC
+++extern "C" float GXPC_VerticalGain();
+++extern "C" float GXPC_HorizontalGain();
+++#endif
++ #include <Camera/Camera.hpp>
++ #include <MarioUtil/MathUtil.hpp>
++ #include <System/MarDirector.hpp>
++--- a/src/MarioUtil/DrawUtil.cpp
+++++ b/src/MarioUtil/DrawUtil.cpp
++@@ -711,6 +711,10 @@
++ static f32 sKeepViewClipNear;
++ static f32 sKeepViewClipFar;
++ 
+++#ifdef TARGET_PC
+++extern "C" float GXPC_VerticalGain();
+++extern "C" float GXPC_HorizontalGain();
+++#endif
++ void SetViewFrustumClipCheckPerspective(f32 fovy, f32 aspect, f32 clip_near,
++                                         f32 clip_far)
++ {
++--- a/src/MarioUtil/DrawUtil.cpp
+++++ b/src/MarioUtil/DrawUtil.cpp
++@@ -714,6 +714,15 @@
++ void SetViewFrustumClipCheckPerspective(f32 fovy, f32 aspect, f32 clip_near,
++                                         f32 clip_far)
++ {
+++#ifdef TARGET_PC
+++	aspect *= GXPC_HorizontalGain();
+++	const float gain = GXPC_VerticalGain();
+++	if (gain != 1.0f) {
+++		const float halfDegree = 3.141593f / 360.0f;
+++		fovy = atanf(tanf(fovy * halfDegree) * gain) / halfDegree;
+++		aspect /= gain;
+++	}
+++#endif
++ 	if (fovy != sKeepViewClipFovy || aspect != sKeepViewClipAspect
++ 	    || clip_near != sKeepViewClipNear || clip_far != sKeepViewClipFar) {
++ 		sKeepViewClipFovy   = fovy;
++--- a/src/MarioUtil/MtxUtil.cpp
+++++ b/src/MarioUtil/MtxUtil.cpp
++@@ -487,10 +487,18 @@
++ {
++ }
++ 
+++#ifdef TARGET_PC
+++extern "C" float GXPC_VerticalGain();
+++extern "C" float GXPC_HorizontalGain();
+++#endif
++ void SMS_GetLightPerspectiveForEffectMtx(MtxPtr mtx)
++ {
++ 	C_MTXPerspective(mtx, gpCamera->getFovy(), gpCamera->getAspect(),
++ 	                 gpCamera->getNear(), gpCamera->getFar());
+++#ifdef TARGET_PC
+++	mtx[0][0] /= GXPC_HorizontalGain();
+++	mtx[1][1] /= GXPC_VerticalGain();
+++#endif
++ 	mtx[2][0] = 0.0f;
++ 	mtx[2][1] = 0.0f;
++ 	mtx[2][2] = -1.0f;
++--- a/src/System/MovieDirector.cpp
+++++ b/src/System/MovieDirector.cpp
++@@ -202,6 +202,7 @@
++ // when off. Movies fill that frame (rsetup); TTHPRender has sms_gx stretch
++ // them.
++ extern "C" float port_widescreen;
+++extern "C" int GXPC_WindowFormat();
++ // SMS_SKIP_INTRO (platform): the opening movie ends as it starts (direct).
++ extern "C" int port_skip_intro;
++ 
++@@ -451,7 +452,7 @@
++ 	// is narrower by that much. Only this display copy changes; the player
++ 	// still decodes the full size.
++ 	{
++-		double wide = port_widescreen > 1.0f ? port_widescreen : 1.0;
+++		double wide = !GXPC_WindowFormat() && port_widescreen > 1.0f ? port_widescreen : 1.0;
++ 		double scale = 1.0;
++ 		if (videoInfo.xSize >= SMSGetGameRenderWidth()
++ 		    || videoInfo.ySize > SMSGetGameRenderHeight()) {
++--- a/src/System/THPRender.cpp
+++++ b/src/System/THPRender.cpp
++@@ -3,6 +3,7 @@
++ #ifdef TARGET_PC
++ // sms_gx: with widescreen, stretch 2D across the whole frame. MovieDirector
++ // sizes the movie for it, so it fills the wide frame in its own shape.
+++extern "C" int GXPC_WindowFormat();
++ extern "C" void GXPC_SetStretch2D(int on);
++ #endif
++ 
++@@ -22,7 +23,7 @@
++ 		GXLoadPosMtxImm(graphics->mViewMtx, GX_PNMTX0);
++ 		GXSetCurrentMtx(GX_PNMTX0);
++ #ifdef TARGET_PC
++-		GXPC_SetStretch2D(1);
+++		GXPC_SetStretch2D(!GXPC_WindowFormat());
++ #endif
++ 		frameNumber = THPPlayerDrawCurrentFrame(0, mPos.x, mPos.y, mSize.x,
++ 		                                        mSize.y);
+diff --git a/decomp-patches/zzzzzzzzzzzz-window-stage-mask.patch b/decomp-patches/zzzzzzzzzzzz-window-stage-mask.patch
+new file mode 100644
+index 0000000..b01189d
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzzz-window-stage-mask.patch
+@@ -0,0 +1,61 @@
++Reason: port: Window stretches only the four stage-entry black mask panes to the current drawable. Keep their native animation coordinates so a resize does not leave the bars at the old extent. The name of the stage stays at the UI scale.
++--- a/src/GC2D/ConsoleStr.cpp
+++++ b/src/GC2D/ConsoleStr.cpp
++@@ -67,6 +67,8 @@
++ // SMS_WIDESCREEN (platform): the displayed width over the GameCube's 4:3, 1
++ // when off.
++ extern "C" float port_widescreen;
+++extern "C" int GXPC_WindowFormat();
+++extern "C" { bool port_window_title_card = false; }
++ // sms_gx: draw the following 2D at the 4:3 frame's scale, centred, and past
++ // its edges (0 goes back).
++ extern "C" void GXPC_SetWide2D(int on);
++@@ -81,7 +83,7 @@
++                             TExPane** wipes)
++ {
++ 	J2DPane* root = screen->search('ROOT');
++-	if (port_widescreen <= 1.0f || root == nullptr)
+++	if (GXPC_WindowFormat() || port_widescreen <= 1.0f || root == nullptr)
++ 		return;
++ 	const int w     = screen->getWidth(); // the 4:3 frame (600 x 480)
++ 	const int extra = (int)(w * (port_widescreen - 1.0f) / 2.0f + 0.999f) + 1;
++@@ -405,9 +407,11 @@
++ 		local_1a0.setup2D();
++ 		if (unk2B4 == 4) {
++ #ifdef TARGET_PC
+++			port_window_title_card = GXPC_WindowFormat();
++ 			GXPC_SetWide2D(1);
++ 			unk14->draw(0, 0, &local_1a0);
++ 			GXPC_SetWide2D(0);
+++			port_window_title_card = false;
++ #else
++ 			unk14->draw(0, 0, &local_1a0);
++ #endif
++--- a/libs/JSystem/src/J2D/J2DPane.cpp
+++++ b/libs/JSystem/src/J2D/J2DPane.cpp
++@@ -11,6 +11,8 @@
++ // sms_gx widescreen: panes report their extent as they are drawn, so the HUD
++ // can move each piece (the outermost pane that is not a screen-sized
++ // container, and all it contains) as one.
+++extern "C" bool port_window_title_card;
+++extern "C" void GXPC_SetStretch2D(int);
++ extern "C" void GXPC_HudPaneBegin(float x1, float x2);
++ extern "C" void GXPC_HudPaneEnd(void);
++ #endif
++@@ -230,7 +232,16 @@
++ 				tmpGraf.setScissor();
++ 			}
++ 			GXSetCullMode(mCullMode);
+++#ifdef TARGET_PC
+++			const bool stageMask = port_window_title_card &&
+++			    (mUserInfoTag == 'msk1' || mUserInfoTag == 'msk2' ||
+++			     mUserInfoTag == 'wp_l' || mUserInfoTag == 'wp_r');
+++			if (stageMask) GXPC_SetStretch2D(1);
+++#endif
++ 			drawSelf(x, y, &tmpGraf.mPosMtx);
+++#ifdef TARGET_PC
+++			if (stageMask) GXPC_SetStretch2D(0);
+++#endif
++ 
++ 			for (JSUTreeIterator<J2DPane> iter = mPaneTree.getFirstChild();
++ 			     iter != mPaneTree.getEndChild(); ++iter) {
+diff --git a/decomp-patches/zzzzzzzzzzzzz-counter-particles.patch b/decomp-patches/zzzzzzzzzzzzz-counter-particles.patch
+new file mode 100644
+index 0000000..11af17d
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzzzz-counter-particles.patch
+@@ -0,0 +1,65 @@
++Reason: keep counter particles with their HUD group and GO! trails inside their centred frame in Screen edges.
++--- a/libs/JSystem/src/JParticle/JPAEmitterManager.cpp
+++++ b/libs/JSystem/src/JParticle/JPAEmitterManager.cpp
++@@ -6,6 +6,13 @@
++ #include <JSystem/JKernel/JKRHeap.hpp>
++ #include <JSystem/JKernel/JKRSolidHeap.hpp>
++ #include <macros.h>
+++#ifdef TARGET_PC
+++extern JPAEmitterManager* gpEmitterManager4D2;
+++extern "C" int GXPC_ScreenEdgeHud();
+++extern "C" void GXPC_HudTaggedPane(unsigned tag, float x1, float x2);
+++extern "C" void GXPC_HudPaneEnd();
+++extern "C" void GXPC_SetGoTrailClip(int on);
+++#endif
++ 
++ JPAEmitterManager::JPAEmitterManager(JPAResourceManager* param_1, s32 param_2,
++                                      s32 param_3, s32 param_4, JKRHeap* param_5)
++@@ -158,13 +165,43 @@
++ 
++ 	JSUList<JPABaseEmitter>* list = &unk44[group_id];
++ 
+++#ifdef TARGET_PC
+++	// GCConsole2 emits 1FB continuously at its top counters. A changed
+++	// digit emits 1FC at its pane, including the red counter at bottom left.
+++	JPADataBlockLinkInfo *spark = nullptr, *burst = nullptr, *goTrail = nullptr;
+++	if (this == gpEmitterManager4D2 && GXPC_ScreenEdgeHud() && getResourceManager(0)) {
+++		JPAEmitterResource* res = getResourceManager(0)->getEmitterResource();
+++		JPAEmitterData* a = res->getByUserIndex(0x1fb);
+++		JPAEmitterData* b = res->getByUserIndex(0x1fc);
+++		if (a) spark = a->getLinkInfo()[0];
+++		if (b) burst = b->getLinkInfo()[0];
+++		if (JPAEmitterData* go = res->getByUserIndex(0x1fd))
+++			goTrail = go->getLinkInfo()[0];
+++	}
+++#endif
++ 	for (JSULink<JPABaseEmitter>* link = list->getFirst();
++ 	     link != list->getEnd(); link  = link->getNext()) {
++-
++ 		JPABaseEmitter* emitter = link->getObject();
++-
++-		if (emitter->isDraw())
++-			emitter->draw(info->getCameraMtxPtr());
+++		if (!emitter->isDraw()) continue;
+++#ifdef TARGET_PC
+++		// GO! letters fly out of the centred frame. Clip their trails there
+++		// too, rather than letting them reappear over the widened world.
+++		const bool go = goTrail && emitter->mEmitterDataBlockInfo == goTrail;
+++		if (go) GXPC_SetGoTrailClip(1);
+++		const bool counter = emitter->mEmitterDataBlockInfo &&
+++		    (emitter->mEmitterDataBlockInfo == spark || emitter->mEmitterDataBlockInfo == burst);
+++		if (counter) {
+++			const JGeometry::TVec3<f32>& at = emitter->getGlobalTranslation();
+++			const unsigned tag = emitter->mEmitterDataBlockInfo == spark ? 'c_0' :
+++			    at.y > 300 ? 'r_0' : at.x > 210 ? 'm_0' : 'c_0';
+++			GXPC_HudTaggedPane(tag, at.x, at.x);
+++		}
+++#endif
+++		emitter->draw(info->getCameraMtxPtr());
+++#ifdef TARGET_PC
+++		if (counter) GXPC_HudPaneEnd();
+++		if (go) GXPC_SetGoTrailClip(0);
+++#endif
++ 	}
++ }
++ 
+diff --git a/decomp-patches/zzzzzzzzzzzzz-edge-groups.patch b/decomp-patches/zzzzzzzzzzzzz-edge-groups.patch
+new file mode 100644
+index 0000000..e89d32d
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzzzz-edge-groups.patch
+@@ -0,0 +1,74 @@
++Reason: keep each GMSE01 HUD group and its hand-drawn parts under one draw transform. Leave the bounds used by game logic alone.
++--- a/libs/JSystem/src/J2D/J2DPane.cpp
+++++ b/libs/JSystem/src/J2D/J2DPane.cpp
++@@ -13,4 +13,4 @@
++ // container, and all it contains) as one.
++-extern "C" void GXPC_HudPaneBegin(float x1, float x2);
+++extern "C" void GXPC_HudTaggedPane(unsigned tag, float x1, float x2);
++ extern "C" void GXPC_HudPaneEnd(void);
++ #endif
++@@ -218,7 +218,7 @@
++ 		}
++ 
++ #ifdef TARGET_PC
++-		GXPC_HudPaneBegin(mGlobalBounds.x1, mGlobalBounds.x2);
+++		GXPC_HudTaggedPane(mUserInfoTag, mGlobalBounds.x1, mGlobalBounds.x2);
++ #endif
++ 		if (isOrthoGraf) {
++ 			((J2DOrthoGraph*)p_grafCtx)
++--- a/src/GC2D/GCConsole2.cpp
+++++ b/src/GC2D/GCConsole2.cpp
++@@ -589,7 +589,8 @@
++ // (SMS_WIDESCREEN_HUD=edges); GXPC_SetHud marks what is HUD, and the
++ // message ticker, drawn outside its pane, is bracketed as one piece.
++ extern "C" void GXPC_SetHud(int on);
+++extern "C" int GXPC_ScreenEdgeHud();
++-extern "C" void GXPC_HudPaneBegin(float x1, float x2);
+++extern "C" void GXPC_HudTaggedPane(unsigned tag, float x1, float x2);
++ extern "C" void GXPC_HudPaneEnd(void);
++ #include "port_radar.h"
++ // Split-screen co-op (ext/coop): player 2's own HUD, for their health and
++@@ -4867,8 +4867,14 @@
++ #endif
++ 	graph.setup2D();
++ 
+++#ifdef TARGET_PC
+++	if (GXPC_ScreenEdgeHud()) GXPC_HudTaggedPane('w_0', 493, 581);
+++#endif
++ 	if (console->unk46 || console->unk45)
++ 		console->drawWaterBack();
+++#ifdef TARGET_PC
+++	if (GXPC_ScreenEdgeHud()) GXPC_HudPaneEnd();
+++#endif
++ 
++ 	graph.setup2D();
++ 
++@@ -4877,7 +4884,7 @@
++ 	if (console->unk44 && !console->unk43 && !console->unk42
++ 	    && console->unk520->getPane()->isVisible()) {
++ #ifdef TARGET_PC
++-		GXPC_HudPaneBegin(console->unk544.x1, console->unk544.x2);
+++		GXPC_HudTaggedPane('te_0', console->unk544.x1, console->unk544.x2);
++ #endif
++ 		graphics->setScissor(JDrama::TRect(console->unk544.x1,
++ 		                                   console->unk544.y1,
++@@ -4898,6 +4905,9 @@
++ 	graphics->setScissor(graphics->mViewportRect);
++ 	graph.setup2D();
++ 
+++#ifdef TARGET_PC
+++	if (GXPC_ScreenEdgeHud()) GXPC_HudTaggedPane('w_0', 493, 581);
+++#endif
++ 	// port: the juice gauge (Yoshi's) is drawn by hand, apart from the panes:
++ 	// left out with the water gauge when that is hidden (port_hud_draw)
++ 	if (gpMarioOriginal->mYoshi->onYoshi()
++@@ -4930,6 +4941,9 @@
++ 		console->drawWater(graph);
++ 	}
++ #ifdef TARGET_PC
+++	if (GXPC_ScreenEdgeHud()) GXPC_HudPaneEnd();
+++#endif
+++#ifdef TARGET_PC
++ 	// the radar at the HUD's top right, over everything else of the HUD
++ 	// (src/radar.cpp), told where the life meter is this frame (its back,
++ 	// l_ba, in the group l_0 that slides in and out) so it can make room
+diff --git a/decomp-patches/zzzzzzzzzzzzz-menu-docks.patch b/decomp-patches/zzzzzzzzzzzzz-menu-docks.patch
+new file mode 100644
+index 0000000..0d26f3f
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzzzz-menu-docks.patch
+@@ -0,0 +1,107 @@
++Reason: identify menu chrome by its owning screen, not by shared child pane names.
++--- a/libs/JSystem/include/JSystem/J2D/J2DScreen.hpp
+++++ b/libs/JSystem/include/JSystem/J2D/J2DScreen.hpp
++@@ -31,7 +31,12 @@
++ 
++ protected:
++ 	/* 0xEC */ bool mbClipToParent;
++-	/* 0xED */ char padding[3];
+++#ifdef TARGET_PC
+++	unsigned char mMenuScreen = 0; // draw role; keep the retail object layout
+++	char padding[2];
+++#else
+++	char padding[3];
+++#endif
++ 	/* 0xF0 */ JUtility::TColor mColor;
++ };
++ 
++--- a/libs/JSystem/src/J2D/J2DScreen.cpp
+++++ b/libs/JSystem/src/J2D/J2DScreen.cpp
++@@ -7,6 +7,9 @@
++ #include <JSystem/JSupport/JSUMemoryInputStream.hpp>
++ #include <dolphin/gx.h>
++ #include <dolphin/os.h>
+++#ifdef TARGET_PC
+++#include "sms_gx/gx_menu_layout.h"
+++#endif
++ 
++ J2DScreen::~J2DScreen() { }
++ 
++@@ -157,6 +160,9 @@
++ 
++ void J2DScreen::draw(int x, int y, const J2DGrafContext* pCtx)
++ {
+++#ifdef TARGET_PC
+++	const gx::MenuScreen previous = GXPC_SetMenuScreen(static_cast<gx::MenuScreen>(mMenuScreen));
+++#endif
++ 	if (pCtx) {
++ 		J2DGrafContext ctx(*pCtx);
++ 		J2DPane::draw(x, y, pCtx, mbClipToParent);
++@@ -167,6 +173,9 @@
++ 		J2DPane::draw(x, y, &graph, mbClipToParent);
++ 		graph.setScissor();
++ 	}
+++#ifdef TARGET_PC
+++	GXPC_SetMenuScreen(previous);
+++#endif
++ 	GXSetNumTexGens(0);
++ 	GXSetNumTevStages(1);
++ 	GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
++@@ -189,6 +198,9 @@
++ J2DSetScreen::J2DSetScreen(const char* name, JKRArchive* arch)
++     : J2DScreen()
++ {
+++#ifdef TARGET_PC
+++	mMenuScreen = static_cast<unsigned char>(GXPC_MenuScreen(name));
+++#endif
++ 	u8* res = (u8*)JKRGetNameResource(name, arch);
++ 	if (res) {
++ 		u32 sz = JKRFileLoader::getResSize(res, nullptr);
++--- a/src/GC2D/PauseMenu2.cpp
+++++ b/src/GC2D/PauseMenu2.cpp
++@@ -48,8 +48,7 @@
++ 
++ // sms_gx widescreen: with the HUD at the screen edges (SMS_WIDESCREEN_HUD=edges)
++ // the hint goes to the right edge
++-extern "C" void GXPC_HudPieceBegin(float x1, float x2);
++-extern "C" void GXPC_HudPieceEnd(void);
+++#include "sms_gx/gx_menu_layout.h"
++ 
++ // Port: the save state hint at the pause menu's top right (save states,
++ // port_savestate.h): SAVE_STATE's buttons, L1 + R1 by default, and "LOAD SAVE
++@@ -149,7 +148,7 @@
++ 	graph.setPort(); // the menu's screen left its own projection
++ 	graph.setup2D();
++ 	const f32 label = PauseHintTextWidth(font, kLabel, textSize);
++-	GXPC_HudPieceBegin(right - (buttons > label ? buttons : label), place.edge);
+++	GXPC_MenuPieceBegin(gx::dock::TopRight, right - (buttons > label ? buttons : label), place.edge);
++ 	// a drop shadow, then the hint (the icons' shadow is their shape in black)
++ 	for (int pass = 0; pass < 2; pass++) {
++ 		const f32 offset = pass == 0 ? 2.0f : 0.0f;
++@@ -173,7 +172,7 @@
++ 		font->drawString_size_scale(right - label + offset, labelLine + offset, textSize, textSize, kLabel,
++ 		                            strlen(kLabel), false);
++ 	}
++-	GXPC_HudPieceEnd();
+++	GXPC_MenuPieceEnd();
++ 	gfx->setScissor(gfx->getScissor());
++ }
++ 
++@@ -201,7 +200,7 @@
++ 	graph.setPort(); // the menu's screen left its own projection
++ 	graph.setup2D();
++ 	// at the right edge with the save state hint (widescreen_hud = edges)
++-	GXPC_HudPieceBegin(right - width, place.edge);
+++	GXPC_MenuPieceBegin(gx::dock::TopRight, right - width, place.edge);
++ 	// a drop shadow, then the hint
++ 	for (int pass = 0; pass < 2; pass++) {
++ 		const f32 offset = pass == 0 ? 2.0f : 0.0f;
++@@ -210,7 +209,7 @@
++ 		font->drawString_size_scale(right - width + offset, labelLine + offset,
++ 		                            textSize, textSize, kLabel, strlen(kLabel), false);
++ 	}
++-	GXPC_HudPieceEnd();
+++	GXPC_MenuPieceEnd();
++ 	gfx->setScissor(gfx->getScissor());
++ }
++ 
+diff --git a/decomp-patches/zzzzzzzzzzzzz-window-opening-logo.patch b/decomp-patches/zzzzzzzzzzzzz-window-opening-logo.patch
+new file mode 100644
+index 0000000..9e9c9fe
+--- /dev/null
++++ b/decomp-patches/zzzzzzzzzzzzz-window-opening-logo.patch
+@@ -0,0 +1,31 @@
++--- a/src/GC2D/hx_wiper.c
+++++ b/src/GC2D/hx_wiper.c
++@@ -191,6 +191,11 @@
++ 
++ static inline u32 Hx_HalfWidth(void) { return hx.width / 2; }
++ 
+++#ifdef TARGET_PC
+++extern int GXPC_WindowFormat(void);
+++extern float GXPC_GetWidescreen(void);
+++#endif
+++
++ static void Hx_CameraInit(void)
++ {
++ 	static f32 camLoc[3] = { 320.0f, 240.0f, -30.0f };
++@@ -210,6 +215,16 @@
++ 	objPt[1]  = cy;
++ 
++ 	C_MTXOrtho(proj, cy, -cy, -cx, cx, near, far);
+++#ifdef TARGET_PC
+++	// The fader stretches its whole canvas. Keep the opening logo (wipe 12)
+++	// and its pen strokes at the 16:9 width on wider Window drawables.
+++	if (hx.wipeNo == 0xC && GXPC_WindowFormat()) {
+++		const f32 wide = GXPC_GetWidescreen();
+++		const f32 reference = 4.0f / 3.0f;  // 16:9 in units of 4:3
+++		if (wide > reference)
+++			proj[0][0] *= reference / wide;
+++	}
+++#endif
++ 	GXSetProjection(proj, GX_ORTHOGRAPHIC);
++ 	GXSetViewport(0.0f, 0.0f, 640.0f, 480.0f, 0.0f, 1.0f);
++ 	C_MTXLookAt(view, (Vec*)camLoc, (Vec*)up, (Vec*)objPt);
+diff --git a/docs/SCREEN-LAYOUTS.md b/docs/SCREEN-LAYOUTS.md
+new file mode 100644
+index 0000000..f2e7db0
+--- /dev/null
++++ b/docs/SCREEN-LAYOUTS.md
+@@ -0,0 +1,53 @@
++# Screen layout review (GMSE01)
++
++Screen edges is opt-in. Window spends the extra rows or columns from the drawable; the HUD is not enlarged. Fixed wide formats only have extra columns. Original 4:3, 16:9 area and Horizontal edges keep their drawing paths. Window at exact 16:9 uses the reference layout. GuideWiden already owns its full-width Guide art and hit geometry.
++
++Reviewed against the disc archive directories, pane hierarchy and the drawing owners in `decomp/src/GC2D` and `src`. Names are filenames, not guesses from the current quadrant. Run `python3 tools/check_layouts.py --disc path/to/GMSE01.iso`; without a disc the check covers source references only.
++
++| Resource | Class | Rule in Screen edges |
++|---|---|---|
++| `standard_1.blo` | gameplay HUD | Counters top left, lives top centre, health top right, FLUDD/juice bottom right, timed and special counters bottom left, D.E.B.S. bottom. See `hudDock`. |
++| `big_tx_1.blo` | content | GO, SHINE and TOO BAD letter animation stays centred. |
++| `message_2.blo` | content | Dialogue and choices stay together. |
++| `message_board_1.blo` | content | Keep the sign and its text together. |
++| `pause_1.blo` | menu | Dock the bottom episode group and native port hints; keep PAUSE, choices and cursor centred. |
++| `load.blo` | menu | Dock the header and instructions; keep card choices and dialogs centred. |
++| `load_score.blo` | content | Scores stay in their table. |
++| `option.blo` | menu | Dock the heading; keep the selection and value previews in the reference frame. |
++| `scenario_select_1.blo` | menu | Top and bottom masks span width; dock the stage heading. Keep episode and Shine choices centred. |
++| `guide_1.blo` | menu | Leave stock GuideWiden in charge: paper, tabs, island, cursor and location panels stay registered. |
++| `scenario_demo_1.blo` | full-screen | Leave the masks and the stage name to the existing stage-entry renderer. |
++| `save.blo` | content | Save confirmation and buttons stay centred. |
++| `save_end.blo` | content | Game-end save dialog stays centred. |
++| `demo_1.blo` | content | Subtitle stays with movie. |
++| `demo_2.blo` | content | Alternate subtitle stays with movie. |
++| `ending_1.blo` | content | End card stays in the movie frame. |
++| `title_1.blo` | content | Animated title and start prompt keep their composition. |
++| `title.blo` | content | Menu director title stays centred. |
++| `nintendo.blo` | content | Logo stays in native frame. |
++| `title5.blo` | content | Title archive variant, retain native frame. |
++| `title6.blo` | content | Title archive variant, retain native frame. |
++| `test_save_1.blo` | content | Disc archive only; no source consumer, retain native frame. |
++| `menu_2.blo` | content | Disc archive only; no source consumer, retain native frame. |
++
++| Native owner | Class | Rule |
++|---|---|---|
++| `SettingsMenuDraw` | menu | Dock the heading, position and help; centre rows. |
++| `SaveStateMenuDraw` | menu | Dock heading and help; centre list and previews. |
++| `PORT_SETTINGS_PAGE_GRAPHICS` | menu | Centred settings list. |
++| `PORT_SETTINGS_PAGE_DISPLAY` | menu | Centred settings list. |
++| `PORT_SETTINGS_PAGE_GAMEPLAY` | menu | Centred settings list. |
++| `PORT_SETTINGS_PAGE_CONTROLS` | menu | Centred settings list. |
++| `PORT_SETTINGS_PAGE_HUD` | menu | Centred settings list. |
++
++| Non-BLO owner | Class | Rule |
++|---|---|---|
++| `PauseTrackerDraw` | menu | Dock the tracker at bottom left as a group. |
++| `RadarDraw` | gameplay HUD | Fit the radar and caption in one lane; its map symbols move with it. |
++| `drawFullMap` | content | Keep the map and its world markers registered. |
++| `GXPC_SetSplitView` | split-screen | The split viewport maps each player's draw after its HUD transform. |
++| `GXPC_SetStretch2D` | full-screen | Fades, flashes and loading cover the expanded frame. |
++| `THP` | content | Native movie composition; black outside. |
++| `Nameplates` | world-attached | Follow the world projection, not the HUD anchors. |
++
++Non-BLO owners: `settings_menu.cpp` docks the heading, position and help/footer but not the rows. `savestate_menu.cpp` keeps previews and list centred. Pause hints and `pause_tracker.cpp` belong at opposite corners. Radar belongs to its HUD corner; radar markers and multiplayer nameplates projected from the world are world-attached. Co-op uses a split-screen viewport after the HUD transform, not a second layout pass. Fades, flash and loading are full-screen; THP content stays in its native frame with black outside.
+diff --git a/platform/gx/CMakeLists.txt b/platform/gx/CMakeLists.txt
+index 1ce1d51..73cdeb8 100644
+--- a/platform/gx/CMakeLists.txt
++++ b/platform/gx/CMakeLists.txt
+@@ -304,6 +304,10 @@ if(SMS_GX_BUILD_TESTS)
+     target_include_directories(gx_windowtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+     target_compile_features(gx_windowtest PRIVATE cxx_std_17)
+     add_test(NAME gx_windowtest COMMAND gx_windowtest)
++    add_executable(gx_hudtest tests/gx_hudtest.cpp)
++    target_include_directories(gx_hudtest PRIVATE src include)
++    target_compile_features(gx_hudtest PRIVATE cxx_std_17)
++    add_test(NAME gx_hudtest COMMAND gx_hudtest 1920x1080 2448x1848 1600x1200 1240x1080 2560x1080 5120x1440 640x480 3840x2160 1080x1920)
+     if(TARGET SDL2::SDL2)
+         add_executable(gx_borderlesstest tests/gx_borderlesstest.cpp)
+         target_include_directories(gx_borderlesstest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+diff --git a/platform/gx/include/sms_gx/gx_menu_layout.h b/platform/gx/include/sms_gx/gx_menu_layout.h
+new file mode 100644
+index 0000000..c48a8ae
+--- /dev/null
++++ b/platform/gx/include/sms_gx/gx_menu_layout.h
+@@ -0,0 +1,13 @@
++#pragma once
++// Draw roles for both the retail layouts and the port's own menu art.
++namespace gx {
++namespace dock { enum Value { None, TopLeft, Top, TopRight, Right, BottomLeft, Bottom, BottomRight, Centre,
++                  TopBand, BottomBand }; }
++typedef dock::Value Dock;
++namespace menu { enum Value { None, Pause, Load, Option, Episode, GameplayHud }; }
++typedef menu::Value MenuScreen;
++}
++extern "C" gx::MenuScreen GXPC_MenuScreen(const char* filename);
++extern "C" gx::MenuScreen GXPC_SetMenuScreen(gx::MenuScreen screen);
++extern "C" void GXPC_MenuPieceBegin(gx::Dock dock, float legacyLeft = 0, float legacyRight = 0);
++extern "C" void GXPC_MenuPieceEnd();
+diff --git a/platform/gx/include/sms_gx/gx_radar_layout.h b/platform/gx/include/sms_gx/gx_radar_layout.h
+new file mode 100644
+index 0000000..6fd8b15
+--- /dev/null
++++ b/platform/gx/include/sms_gx/gx_radar_layout.h
+@@ -0,0 +1,11 @@
++#pragma once
++
++namespace gx {
++namespace RadarPlace { enum Value { Corner, Yield, Beside, Below, BottomLeft }; }
++struct RadarLayout { float x, y, radius; };
++}
++
++// While drawing the small radar, use its own centred projection and fit.
++// False leaves the legacy Centre placement and drawing untouched.
++extern "C" bool GXPC_RadarBegin(gx::RadarPlace::Value place, float radius, gx::RadarLayout* layout);
++extern "C" void GXPC_RadarEnd();
+diff --git a/platform/gx/src/gx_hud_layout.h b/platform/gx/src/gx_hud_layout.h
+new file mode 100644
+index 0000000..14b63f7
+--- /dev/null
++++ b/platform/gx/src/gx_hud_layout.h
+@@ -0,0 +1,100 @@
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include "gx_window_layout.h"
++#include "sms_gx/gx_menu_layout.h"
++#include "sms_gx/gx_radar_layout.h"
++
++namespace gx {
++enum class HudPosition { Centre, Horizontal, Screen };
++// GMSE01 game_6.szs / standard_1.blo. Identify the group at rest by
++// its pane tag, not by the animated position of a digit or its parent.
++
++constexpr Dock hudDock(uint32_t tag) {
++    switch (tag) {
++    case 'c_0': case 's_0': case 'd_0': return Dock::TopLeft;
++    case 'm_0': return Dock::Top;
++    case 'l_0': return Dock::TopRight;
++    case 'he_0': case 'he_w': case 'he_2': return Dock::Right;
++    case 'b_0': case 'r_0': case 't_0': return Dock::BottomLeft;
++    case 'te_0': return Dock::Bottom; // ticker window, scrolling text and scissor
++    case 'w_0': case 'j_t0': return Dock::BottomRight;
++    default: return Dock::None;
++    }
++}
++constexpr Dock menuDock(MenuScreen screen, unsigned tag) {
++    switch (screen) {
++    case MenuScreen::Pause: return tag == 'brek' ? Dock::Bottom : Dock::None;
++    case MenuScreen::Load: return tag == 'w_0' ? Dock::Top : tag == 'w_11' ? Dock::Bottom : Dock::None;
++    case MenuScreen::Option: return tag == 'w_0' ? Dock::Top : Dock::None;
++    case MenuScreen::Episode:
++        if (tag == 'msk1') return Dock::TopBand;
++        if (tag == 'msk2') return Dock::BottomBand;
++        if (tag == 'map' || tag == 'bi_0' || tag == 'rc_0' || tag == 'pi_0' || tag == 'mm_0' ||
++            tag == 'sr_0' || tag == 'mo_0' || tag == 'mr_0') return Dock::Top;
++        return Dock::None;
++    default: return Dock::None;
++    }
++}
++// In the EFB, vertical gain adds headroom inside the 448 displayed
++// lines. Return offsets in EFB units after the reference art is scaled.
++struct HudLayout { float xOffset, yScale, yOffset, xScale = 1; };
++constexpr float hudFrameWidth = 640, hudFrameHeight = 448;
++constexpr float hudCanvasWidth = 600, hudCanvasHeight = 480;
++constexpr HudLayout hudLayout(int width, float tall, Dock dock) {
++    const float padX = (width - hudFrameWidth) / 2;
++    const float sy = 1 / tall;
++    const float padY = hudFrameHeight / 2 * (1 - sy);
++    switch (dock) {
++    case Dock::TopBand: return {0, sy, -padY, width / hudFrameWidth};
++    case Dock::BottomBand: return {0, sy, padY, width / hudFrameWidth};
++    case Dock::TopLeft: return {0, sy, -padY};
++    case Dock::Top: return {padX, sy, -padY};
++    case Dock::TopRight: return {2 * padX, sy, -padY};
++    case Dock::Right: return {2 * padX, sy, 0};
++    case Dock::BottomLeft: return {0, sy, padY};
++    case Dock::Bottom: return {padX, sy, padY};
++    case Dock::BottomRight: return {2 * padX, sy, padY};
++    default: return {padX, sy, 0};
++    }
++}
++
++// GMSE01's 600 x 480 layout canvas; include health rays, nozzles and Yoshi.
++struct HudBounds { float left, top, right, bottom; };
++constexpr HudBounds healthBounds{488, 28, 586, 132};
++constexpr HudBounds livesBounds{211, 40, 421, 96};
++constexpr HudBounds counterBounds{13, 40, 211, 175};
++constexpr HudBounds fluddBounds{485, 300, 595, 452};
++constexpr float radarMargin = 22, radarTopMargin = 28, radarGap = 6;
++constexpr float radarCaptionDepth = 17; // zoom label and shadow
++constexpr float maxRadarShare = .16f;
++
++// Coordinates are relative to a centred 600 x 480 projection. Reserve the
++// meters' rest envelopes even when invisible, so the radar does not move
++// during the health meter's slide. Spend width before shrinking the radar.
++inline RadarLayout radarLayout(int width, float tall, RadarPlace::Value place, float radius) {
++    const float dx = (width - hudFrameWidth) * .5f * hudCanvasWidth / hudFrameWidth;
++    const float dy = (tall - 1) * hudCanvasHeight / 2;
++    const HudBounds safe{-dx + radarMargin, radarTopMargin - dy, hudCanvasWidth + dx - radarMargin, hudCanvasHeight + dy - radarMargin};
++    const auto capacity = [](HudBounds lane) {
++        return std::max(0.f, std::min(lane.right - lane.left, lane.bottom - lane.top - radarCaptionDepth) / 2);
++    };
++    const float shareArea = maxRadarShare * (hudCanvasWidth + 2 * dx) * (hudCanvasHeight + 2 * dy);
++    radius = std::min(radius, (std::sqrt(radarCaptionDepth * radarCaptionDepth + 4 * shareArea) - radarCaptionDepth) / 4);
++    const HudBounds rightGap{safe.left, counterBounds.bottom - dy + radarGap, safe.right, fluddBounds.top + dy - radarGap};
++    HudBounds lane = rightGap;
++    if (place == RadarPlace::BottomLeft) {
++        // Clear the top-left counters and the red-coin band as well.
++        lane = {safe.left, counterBounds.bottom - dy + radarGap, fluddBounds.left + dx - radarGap, safe.bottom - 81};
++    } else if (place == RadarPlace::Beside) {
++        lane = {safe.left, counterBounds.bottom - dy + radarGap, std::min(healthBounds.left, fluddBounds.left) + dx - radarGap, fluddBounds.top + dy - radarGap};
++    } else if (capacity(rightGap) < radius) {
++        const HudBounds inset{safe.left, rightGap.top, fluddBounds.left + dx - radarGap, safe.bottom};
++        if (capacity(inset) > capacity(rightGap)) lane = inset;
++    }
++    radius = std::min(radius, capacity(lane));
++    return {place == RadarPlace::BottomLeft ? lane.left + radius : lane.right - radius,
++            place == RadarPlace::BottomLeft ? lane.bottom - radarCaptionDepth - radius : lane.top + radius, radius};
++}
++} // namespace gx
+diff --git a/platform/gx/src/gx_internal.h b/platform/gx/src/gx_internal.h
+index 5eea26f..5fe2cf9 100644
+--- a/platform/gx/src/gx_internal.h
++++ b/platform/gx/src/gx_internal.h
+@@ -169,6 +169,9 @@ PostSettings postSettings();
+ void postApply(const PostSettings& settings);
+ // The internal resolution (a scale of 640x528) and MSAA samples (0: none); false, with the old
+ // ones kept, when the new buffers do not fit.
++bool rendererWindowFormat();
++void rendererRefit(int w, int h);
++void rendererDrawable(int w, int h);
+ bool rendererResize(float scale, int msaa);
+ int rendererMsaa();
+ int rendererMaxSamples();
+diff --git a/platform/gx/src/gx_platform.cpp b/platform/gx/src/gx_platform.cpp
+index 2d503b5..79ef0e2 100644
+--- a/platform/gx/src/gx_platform.cpp
++++ b/platform/gx/src/gx_platform.cpp
+@@ -664,6 +664,7 @@ bool openWindow(float scale, bool vulkan) {
+         else
+ #endif
+             SDL_GL_GetDrawableSize(s_window, &drawW, &drawH);
++        rendererDrawable(drawW, drawH);
+         float outW = float(drawW), outH = float(drawH);
+         if (envTrue("SMS_FULLSCREEN")) {
+             const float dpi = layout.w > 0 ? float(drawW) / float(layout.w) : 1.0f;
+@@ -1362,6 +1363,7 @@ void GXPC_Present(const void* xfb) {
+ #endif
+             else SDL_GL_SwapWindow(s_window);
+             tSwapped = nowSeconds();
++            rendererRefit(w, h);
+         });
+         {  // the wait for the frame's queued work counts as GX's, the rest is presenting
+             const double waited = glt::waitedSeconds() - waited0;
+diff --git a/platform/gx/src/gx_render.cpp b/platform/gx/src/gx_render.cpp
+index 32a9903..4e772ce 100644
+--- a/platform/gx/src/gx_render.cpp
++++ b/platform/gx/src/gx_render.cpp
+@@ -2,6 +2,8 @@
+ // derived from the BP/XF registers, EFB copies (display and texture) and XFB
+ // presentation.
+ #include "gx_internal.h"
++#include "gx_hud_layout.h"
++#include "gx_window_layout.h"
+ #include "gl_funcs.h"
+ #include "gx_glcache.h"
+ #include "gx_glthread.h"
+@@ -65,8 +67,16 @@ enum { EFB_W = 640, EFB_H = 528 };
+ // The internal resolution: the EFB is s_scale times the GameCube's. FSR 1's
+ // modes make it fractional; EFB rectangles map through scaled() edge by edge,
+ // so pieces that meet on the GameCube still meet.
+-static float s_scale = 1;
+-static int scaled(int v) { return int(lroundf(float(v) * s_scale)); }
++static float s_scale = 1, s_pixelX = 1, s_pixelY = 1;
++static int s_drawW, s_drawH;
++static bool s_windowFormat;
++static float s_tall = 1.0f;
++bool rendererWindowFormat() { return s_windowFormat; }
++void rendererDrawable(int w, int h) {
++    if (w > 0 && h > 0) { s_drawW = w; s_drawH = h; }
++}
++static int scaledY(int v) { return int(lroundf(float(v) * s_pixelY)); }
++static int scaled(int v) { return int(lroundf(float(v) * s_pixelX)); }
+ float efbScale() { return s_scale; }
+ 
+ // Widescreen (GXPC_SetWidescreen): the EFB is s_efbW = 640 * s_wide wide,
+@@ -85,9 +95,10 @@ float efbScale() { return s_scale; }
+ static float s_wide = 1.0f, s_stretch = 1.0f;
+ static int s_efbW = EFB_W, s_ox = 0;
+ struct XMap {
+-    float a = 1, b = 0, clip = 1;
++    float a = 1, b = 0, clip = 1, yScale = 1, yOffset = 0;
+ };
+ static XMap s_xmap;
++static bool s_goTrailClip = false;
+ // GXPC_SetSplitView (split-screen co-op): while on, everything drawn lands in
+ // a part of the frame, as if that part were the whole: viewports, scissors,
+ // EFB copies and their clears, and peeks are moved and scaled into it, after
+@@ -103,9 +114,13 @@ static float splitY(float y) { return s_split.on ? s_split.y + y * s_split.sy :
+ // A scissor's columns (game x and width) in the EFB: into a draw's widescreen
+ // mapping (the whole width stays whole), then a split view's part of the
+ // frame, each rounded out to whole EFB pixels.
+-static void scissorColumns(int& left, int& sw, const XMap& m) {
++static void scissorColumns(int& left, int& sw, const XMap& m, bool goTrailClip = false) {
+     if (s_efbW != EFB_W) {
+-        if (left <= 0 && left + sw >= EFB_W) {
++        if (goTrailClip) {
++            const int right = std::clamp<int>(left + sw, 0, EFB_W);
++            left = std::clamp<int>(left, 0, EFB_W) + s_ox;
++            sw = right + s_ox - left;
++        } else if (left <= 0 && left + sw >= EFB_W) {
+             left = 0;
+             sw = s_efbW;
+         } else {
+@@ -129,14 +144,24 @@ static bool s_wide2D = false;     // GXPC_SetWide2D: 2D the game laid out past t
+ // is narrower than three quarters of the screen (wider ones are the HUD's
+ // screen-sized containers), with everything in it (GXPC_HudPaneBegin), or
+ // else a draw on its own.
+-// SMS_WIDESCREEN_HUD=edges, or the settings menu's Screen Icons At Edges, is s_hudWanted; it
+-// applies only in widescreen, and s_hudEdges is what is in force.
+-static bool s_hudWanted = false, s_hudEdges = false, s_hud = false;
++// Keep the legacy horizontal choice and index for existing preferences.
++static HudPosition s_hudPosition = HudPosition::Centre;
++static bool s_hudEdges = false, s_hud = false, s_radarHud = false;
++static Dock s_dock = Dock::None, s_manualDock = Dock::None;
++static MenuScreen s_menuScreen = MenuScreen::None;
++
++static bool screenEdgeHud() {
++    if (s_hudPosition != HudPosition::Screen) return false;
++    // Window's exact 16:9 drawable uses the reference layout unchanged.
++    if (s_windowFormat) return int64_t(s_drawW) * 9 != int64_t(s_drawH) * 16;
++    return s_efbW > EFB_W;
++}
+ struct HudPane {
+     float x1, x2;
++    Dock dock;
+ };
+-static std::vector<HudPane> s_hudPanes;  // the J2D panes being drawn, outermost first
+-static float s_hudAnchor = -1.0f;        // the piece's centre (game x), -1 for none
++static std::vector<HudPane> s_hudPanes;
++static float s_hudAnchor = -1.0f;
+ 
+ static float hudOffset(float at) {
+     if (at < float(EFB_W) / 3) return 0.0f;
+@@ -145,7 +170,7 @@ static float hudOffset(float at) {
+ }
+ // the offset of a centred draw whose own centre is at game x `at`
+ static float centredOffset(float at) {
+-    if (!s_hud) return float(s_ox);
++    if (!s_hud || !s_hudEdges || screenEdgeHud()) return float(s_ox);
+     return hudOffset(s_hudAnchor >= 0.0f ? s_hudAnchor : at);
+ }
+ // the game camera's aspect (TMarDirector: video width 660 * 0.91346 / 448)
+@@ -1254,7 +1279,20 @@ static void postPresent(GLuint tex, int w, int h, int ox, int oy, int vw, int vh
+ // caller then frees what is left (efbFree) and builds the last size again. MSAA the driver cannot
+ // make a framebuffer of falls back to none, and s_msaa says so.
+ static bool efbBuild() {
+-    const int W = scaled(s_efbW), H = scaled(EFB_H);
++    s_pixelX = s_pixelY = s_scale;
++    if (s_windowFormat && s_drawW && s_drawH) {
++        // GMSE01 displays the first 448 of 528 EFB lines. Fit the *display copy*,
++        // not the whole EFB, to drawable pixels. Its texels need not be square.
++        float w = float(s_drawW), h = float(s_drawH);
++        GLint limit = 0;
++        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
++        const float fit = std::min(1.0f, float(limit) / std::max(w, h * EFB_H / 448.0f));
++        s_pixelX = w * fit / s_efbW;
++        s_pixelY = h * fit / 448.0f;
++        logmsg("window drawable %dx%d, EFB %dx%d, display copy %dx%d", s_drawW, s_drawH,
++               scaled(s_efbW), scaledY(EFB_H), scaled(s_efbW), scaledY(448));
++    }
++    const int W = scaled(s_efbW), H = scaledY(EFB_H);
+     while (glGetError() != GL_NO_ERROR) {}
+     glGenTextures(1, &s_efbColor);
+     glBindTexture(GL_TEXTURE_2D, s_efbColor);
+@@ -1328,32 +1366,42 @@ static int efbWidthFor(float wide) { return wide > 1.0f ? (int(float(EFB_W) * wi
+ 
+ // Everything the widescreen mapping derives from the width over 4:3. What was drawn under the old
+ // mapping is flushed or gone by now, so the per-draw mapping starts over.
++static void clearHudPanes() {
++    s_hudPanes.clear();
++    s_hudAnchor = -1.0f;
++    s_dock = Dock::None;
++}
++
+ static void setWide(float wide) {
+     s_wide = wide;
+     s_efbW = efbWidthFor(wide);
+     s_ox = (s_efbW - EFB_W) / 2;
+     s_stretch = float(s_efbW) / float(EFB_W);
+-    s_hudEdges = s_hudWanted && s_efbW != EFB_W;
++    s_hudEdges = s_hudPosition == HudPosition::Horizontal && s_efbW != EFB_W;
+     s_xmap = XMap();
+     s_stretch2D = false;  // the game's faders set it again when they draw
+     s_hud = false;
+-    s_hudPanes.clear();
+-    s_hudAnchor = -1.0f;
++    clearHudPanes();
+ }
+ 
+ // Changes the internal resolution, the MSAA sample count and the width over 4:3 while the game
+ // runs (the GL thread, between frames, which the settings menu is). What the game drew into the old
+ // buffers is gone: the next frame draws the picture again. False, with the old buffers back, when
+ // the new ones do not fit or the driver cannot make them.
+-static bool efbRebuild(float scale, int msaa, float wide) {
++static bool efbRebuild(float scale, int msaa, float wide, bool window, int drawW, int drawH) {
+     scale = std::max(1.0f, std::min(8.0f, scale));
+     msaa = msaa > 1 ? std::min(msaa, s_maxSamples) : 0;
+     wide = wide > 1.0f ? wide : 1.0f;
+-    if (scale == s_scale && msaa == s_msaa && wide == s_wide) return true;
++    if (scale == s_scale && msaa == s_msaa && wide == s_wide && window == s_windowFormat &&
++        (!window || (s_drawW == drawW && s_drawH == drawH))) return true;
+     flushBatch();  // what the game queued for the old buffers
+     const float oldScale = s_scale, oldWide = s_wide;
+     const int oldMsaa = s_msaa, oldWidth = s_efbW;
++    const bool oldWindow = s_windowFormat;
++    const int oldDrawW = s_drawW, oldDrawH = s_drawH;
+     efbFree();
++    s_windowFormat = window;
++    rendererDrawable(drawW, drawH);
+     s_scale = scale;
+     s_msaa = msaa;
+     if (wide != s_wide) setWide(wide);
+@@ -1362,12 +1410,14 @@ static bool efbRebuild(float scale, int msaa, float wide) {
+         logmsg("internal resolution %gx with %d samples, %d wide did not fit; back to %gx with %d, %d wide",
+                double(scale), msaa, s_efbW, double(oldScale), oldMsaa, efbWidthFor(oldWide));
+         efbFree();
++        s_windowFormat = oldWindow;
++        rendererDrawable(oldDrawW, oldDrawH);
+         s_scale = oldScale;
+         s_msaa = oldMsaa;
+         if (oldWide != s_wide) setWide(oldWide);
+         if (!efbBuild()) logmsg("the EFB could not be built again");
+     } else {
+-        logmsg("internal resolution %gx (%dx%d), %d samples", double(s_scale), scaled(s_efbW), scaled(EFB_H), s_msaa);
++        logmsg("internal resolution %gx (%dx%d), %d samples", double(s_scale), scaled(s_efbW), scaledY(EFB_H), s_msaa);
+     }
+     glcInvalidate();
+     forgetResolvedEfb();
+@@ -1375,28 +1425,42 @@ static bool efbRebuild(float scale, int msaa, float wide) {
+     return ok;
+ }
+ 
+-bool rendererResize(float scale, int msaa) { return efbRebuild(scale, msaa, s_wide); }
++bool rendererResize(float scale, int msaa) { return efbRebuild(scale, msaa, s_wide, s_windowFormat, s_drawW, s_drawH); }
+ 
+ // The screen format changed (the settings menu, at an area load): the EFB is rebuilt as wide as
+ // the format needs. False, with the old one back, when it does not fit.
+-bool rendererSetWide(float wide) { return efbRebuild(s_scale, s_msaa, wide); }
++bool rendererSetWide(float wide) {
++    const bool wantWindow = wide == 0.0f;
++    const WindowView view = windowView(s_drawW, s_drawH);
++    if (!efbRebuild(s_scale, s_msaa, wantWindow ? view.wide : wide, wantWindow, s_drawW, s_drawH)) return false;
++    s_tall = wantWindow ? view.tall : 1.0f;
++    return true;
++}
++
++// Called after the swap. The displayed XFB is intact; the next game frame
++// renders into the new EFB, with its matching camera and screen-copy lens.
++void rendererRefit(int w, int h) {
++    if (w <= 0 || h <= 0 || (s_drawW == w && s_drawH == h)) return;
++    if (!s_windowFormat) { rendererDrawable(w, h); return; }
++    const WindowView view = windowView(w, h);
++    if (efbRebuild(s_scale, s_msaa, view.wide, true, w, h)) s_tall = view.tall;
++}
+ 
+ // Screen Icons At Edges (GXPC_SetHud): with the gameplay HUD not being drawn, which it is not
+ // while the menu runs.
+-void rendererSetHudEdges(bool on) {
++void rendererSetHudPosition(int position) {
+     flushBatch();
+-    s_hudWanted = on;
+-    s_hudEdges = on && s_efbW != EFB_W;
++    s_hudPosition = static_cast<HudPosition>(position);
++    s_hudEdges = s_hudPosition == HudPosition::Horizontal && s_efbW != EFB_W;
+     s_hud = false;
+-    s_hudPanes.clear();
+-    s_hudAnchor = -1.0f;
++    clearHudPanes();
+ }
+-bool rendererHudEdges() { return s_hudWanted; }
++int rendererHudPosition() { return static_cast<int>(s_hudPosition); }
+ int rendererMsaa() { return s_msaa; }
+ int rendererMaxSamples() { return s_maxSamples; }
+ void rendererEfbSize(int* w, int* h) {
+     *w = scaled(s_efbW);
+-    *h = scaled(EFB_H);
++    *h = scaledY(EFB_H);
+ }
+ 
+ void rendererInit(float efbScale) {
+@@ -1409,8 +1473,15 @@ void rendererInit(float efbScale) {
+         logmsg("WARNING: %s renders on the CPU and cannot keep the game at full speed. On Linux the 32-bit build "
+                "gets a GPU driver only if its 32-bit GL libraries are installed; the 64-bit build "
+                "(SMS_ARCH=64 ./build.sh) uses the system's driver.", renderer);
+-    if (const char* e = getenv("SMS_WIDESCREEN_HUD")) s_hudWanted = !strcmp(e, "edges");
+-    setWide(s_wide);
++    if (const char* e = getenv("SMS_WIDESCREEN_HUD")) {
++        s_hudPosition = !strcmp(e, "screen") ? HudPosition::Screen
++                     : !strcmp(e, "edges") ? HudPosition::Horizontal : HudPosition::Centre;
++    }
++    const char* format = getenv("SMS_WIDESCREEN");
++    s_windowFormat = format && !strcmp(format, "window");
++    const WindowView view = windowView(s_drawW, s_drawH);
++    s_tall = s_windowFormat ? view.tall : 1.0f;
++    setWide(s_windowFormat ? view.wide : s_wide);
+     if (s_efbW != EFB_W) logmsg("widescreen: EFB %dx%d", s_efbW, EFB_H);
+     {
+         GLint maxSamples = 0;
+@@ -1639,7 +1710,7 @@ void glcForgetTexture(GLuint tex) {
+ 
+ static void applyGlState() {
+     GlCache& c = g_glc;
+-    int W = scaled(s_efbW), H = scaled(EFB_H);
++    int W = scaled(s_efbW), H = scaledY(EFB_H);
+     if (c.fbo != s_efbFbo) {
+         c.fbo = s_efbFbo;
+         glBindFramebuffer(GL_FRAMEBUFFER, s_efbFbo);
+@@ -1659,13 +1730,19 @@ static void applyGlState() {
+     if (sw < 0) sw = 0;
+     if (sh < 0) sh = 0;
+     glcCap(GL_SCISSOR_TEST, c.scissor, true);
+-    scissorColumns(left, sw, s_xmap);
++    scissorColumns(left, sw, s_xmap, s_goTrailClip);
++    if (s_xmap.yScale != 1.0f && (s_goTrailClip || !(top <= 0 && top + sh >= hudFrameHeight))) {
++        const float centre = hudFrameHeight / 2;
++        const int t = int(floorf((top - centre) * s_xmap.yScale + centre + s_xmap.yOffset));
++        sh = int(ceilf((top + sh - centre) * s_xmap.yScale + centre + s_xmap.yOffset)) - t;
++        top = t;
++    }
+     if (s_split.on) {  // into the split view's part of the frame
+         int t = int(floorf(splitY(float(top)))), b = int(ceilf(splitY(float(top + sh))));
+         top = t;
+         sh = b - t;
+     }
+-    GLint sc[4] = {scaled(left), scaled(top), scaled(left + sw) - scaled(left), scaled(top + sh) - scaled(top)};
++    GLint sc[4] = {scaled(left), scaledY(top), scaled(left + sw) - scaled(left), scaledY(top + sh) - scaledY(top)};
+     if (memcmp(sc, c.sc, sizeof sc) != 0) {
+         memcpy(c.sc, sc, sizeof sc);
+         glScissor(sc[0], sc[1], sc[2], sc[3]);
+@@ -1795,7 +1872,7 @@ static void applyGlState() {
+     glcCap(GL_CLIP_DISTANCE0 + 1, c.clip1, clipOn);
+     glcCap(GL_DEPTH_CLAMP, c.depthClamp, clipOn);
+     uint32_t lp = g.bp[BP_LPSIZE];
+-    float pt = float((lp >> 8) & 0xFF) / 6.0f * float(s_scale);
++    float pt = float((lp >> 8) & 0xFF) / 6.0f * float(s_pixelY);
+     if (pt < 1.0f) pt = 1.0f;
+     if (!(c.pointSize == pt)) {
+         c.pointSize = pt;
+@@ -1817,6 +1894,11 @@ static void drawViewport(float vp[8]) {
+         vp[4] = (vp[4] - 342.0f) * s_xmap.a + s_xmap.b + 342.0f;
+         vp[0] *= s_xmap.a * s_xmap.clip;
+     }
++    if (s_xmap.yScale != 1.0f || s_xmap.yOffset != 0.0f) {
++        const float centre = hudFrameHeight / 2;
++        vp[5] = (vp[5] - 342.0f - centre) * s_xmap.yScale + centre + 342.0f + s_xmap.yOffset;
++        vp[1] *= s_xmap.yScale;
++    }
+     if (s_split.on) {  // the split view's part of the frame
+         vp[4] = splitX(vp[4] - 342.0f) + 342.0f;
+         vp[0] *= s_split.sx;
+@@ -2148,7 +2230,7 @@ uint32_t pixMetricRead() {
+         for (auto& q : s_pixPending) samples += queryResult(q.first);
+         pixReleasePending();
+         s_pixSamples = samples;
+-        uint64_t v = uint64_t(double(samples) / (double(s_scale) * double(s_scale))) + uint64_t(s_pixTris) * 4;
++        uint64_t v = uint64_t(double(samples) / (double(s_pixelX) * double(s_pixelY))) + uint64_t(s_pixTris) * 4;
+         return v > 0xFFFFFFFFu ? 0xFFFFFFFFu : uint32_t(v);
+     }
+     glEndQuery(GL_SAMPLES_PASSED);
+@@ -2180,7 +2262,7 @@ uint32_t pixMetricRead() {
+     s_pixCur = poolQuery();
+     s_pixCurPooled = true;
+     glBeginQuery(GL_SAMPLES_PASSED, s_pixCur);
+-    uint64_t v = uint64_t(double(samples) / (double(s_scale) * double(s_scale))) + uint64_t(s_pixTris) * 4;
++    uint64_t v = uint64_t(double(samples) / (double(s_pixelX) * double(s_pixelY))) + uint64_t(s_pixTris) * 4;
+     return v > 0xFFFFFFFFu ? 0xFFFFFFFFu : uint32_t(v);
+ }
+ 
+@@ -2308,7 +2390,7 @@ static XMap drawXMapExact() {
+         float aspect = p00 != 0.0f ? fabsf(p11 / p00) : 0.0f;
+         float wideAspect = kCamAspect * sqrtf(s_wide);
+         if (s_split.on) wideAspect *= s_split.sx / s_split.sy;  // a split view's camera is narrower or wider
+-        if (aspect < wideAspect) m.clip = 1.0f / s_stretch;  // not widened by the game
++        if (aspect * s_tall < wideAspect) m.clip = 1.0f / s_stretch;  // not widened by the game
+         return m;
+     }
+     // 2D across the whole width: artwork (menus, the map, movies: colour
+@@ -2339,6 +2421,19 @@ static XMap drawXMapExact() {
+ 
+ static XMap drawXMap() {
+     XMap m = drawXMapExact();
++    // Art uses the centred reference frame, not the extra vertical space.
++    // A sub-viewport used to render a texture must keep its EFB coordinates.
++    if (s_tall != 1.0f && fabsf(fabsf(xff(XFR_VIEWPORT + 1)) * 2.0f - 448.0f) < 2.0f &&
++        (m.a != s_stretch || m.clip != 1.0f)) m.yScale = 1.0f / s_tall;
++    const auto dock = s_manualDock == Dock::None ? s_dock : s_manualDock;
++    if (s_radarHud || (dock != Dock::None && !s_wide2D && !s_stretch2D)) {
++        const auto layout = hudLayout(s_efbW, s_tall, s_radarHud ? Dock::None : dock);
++        m.a = layout.xScale;
++        m.clip = 1;
++        m.b = layout.xOffset;
++        m.yScale = layout.yScale;
++        m.yOffset = layout.yOffset;
++    }
+     m.b = pixelAligned(m.b);
+     return m;
+ }
+@@ -2633,7 +2728,7 @@ static int s_resolvedRect[4];
+ static GLuint efbReadFbo(int x0 = 0, int y0 = 0, int x1 = INT32_MAX, int y1 = INT32_MAX,
+                          GLbitfield bits = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT) {
+     if (!s_msaa) return s_efbFbo;
+-    const int W = scaled(s_efbW), H = scaled(EFB_H);
++    const int W = scaled(s_efbW), H = scaledY(EFB_H);
+     glDisable(GL_SCISSOR_TEST);
+ #ifdef __APPLE__
+     // macOS resolves the whole EFB: a part of a multisampled image is far
+@@ -2668,7 +2763,7 @@ static void clearRect(int x0, int x1, int y, int h) {
+     uint32_t ar = g.bp[BP_CLEAR_AR], gb = g.bp[BP_CLEAR_GB], z = g.bp[BP_CLEAR_Z];
+     glBindFramebuffer(GL_FRAMEBUFFER, s_efbFbo);
+     glEnable(GL_SCISSOR_TEST);
+-    glScissor(x0, scaled(y), x1 - x0, scaled(y + h) - scaled(y));
++    glScissor(x0, scaledY(y), x1 - x0, scaledY(y + h) - scaledY(y));
+     bool hasAlpha = (g.bp[BP_PE_CONTROL] & 7) == 1;
+     // Copy clears obey the PE write enables, just like ordinary EFB writes.
+     // A copy clear in RGB8 must not overwrite the backing alpha used later by
+@@ -2994,15 +3089,15 @@ static void copyEfb(uint32_t ctrl) {
+     if (s_efbW != EFB_W && !stretched && !(x == 0 && w == s_efbW))
+         fx = float(x - s_ox) + pixelAligned(float(s_ox));  // where the centred draws it copies landed
+     // a split view's copy takes its part of the frame (the texture keeps its size)
+-    const int fullOw = x1 - x0, fullOh = scaled(y + h) - scaled(y);
++    const int fullOw = x1 - x0, fullOh = scaledY(y + h) - scaledY(y);
+     float fy = float(y), fh = float(h);
+     if (s_split.on && !disp) {
+         fx = splitX(fx);
+         fw *= s_split.sx;
+         fy = splitY(fy);
+         fh *= s_split.sy;
+-        x0 = int(floorf(fx * s_scale));
+-        x1 = int(ceilf((fx + fw) * s_scale));
++        x0 = int(floorf(fx * s_pixelX));
++        x1 = int(ceilf((fx + fw) * s_pixelX));
+     }
+     if (stretched) {
+         // A stretched piece's edges fall inside widened pixels, and its quad
+@@ -3010,10 +3105,10 @@ static void copyEfb(uint32_t ctrl) {
+         // those columns too. Taken to whole widened pixels, they went a column
+         // past the quad the circle wipe's blur draws its centre cell back with,
+         // which left a black line down the opening iris above 1x.
+-        x0 = int(lroundf(float(x) * s_stretch * s_scale));
+-        x1 = int(lroundf(float(x + w) * s_stretch * s_scale));
+-        fx = float(x0) / s_scale;
+-        fw = float(x1 - x0) / s_scale;
++        x0 = int(lroundf(float(x) * s_stretch * s_pixelX));
++        x1 = int(lroundf(float(x + w) * s_stretch * s_pixelX));
++        fx = float(x0) / s_pixelX;
++        fw = float(x1 - x0) / s_pixelX;
+     }
+     glDisable(GL_SCISSOR_TEST);
+     glDisable(GL_BLEND);
+@@ -3026,7 +3121,7 @@ static void copyEfb(uint32_t ctrl) {
+ 
+     if (disp) {
+         Xfb& xfb = s_xfbs[dest];
+-        const int y0 = scaled(y), sw = x1 - x0, sh = scaled(y + h) - y0;
++        const int y0 = scaledY(y), sw = x1 - x0, sh = scaledY(y + h) - y0;
+         if (!xfb.tex || xfb.w != sw || xfb.h != sh) {
+             if (!xfb.tex) glGenTextures(1, &xfb.tex);
+             glBindTexture(GL_TEXTURE_2D, xfb.tex);
+@@ -3074,7 +3169,7 @@ static void copyEfb(uint32_t ctrl) {
+         uint32_t mode = fmt | (intensity ? 16u : 0u) | (zcopy ? 32u : 0u);
+         efbCopyRegister(dest, tex, ow, oh, mode);
+         // s_efbColor (s_efbDepth for depth copies), sampled below, holds the current EFB
+-        efbReadFbo(x0, int(floorf(fy * s_scale)), x1, int(ceilf((fy + fh) * s_scale)), zcopy ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
++        efbReadFbo(x0, int(floorf(fy * s_pixelY)), x1, int(ceilf((fy + fh) * s_pixelY)), zcopy ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
+         glBindFramebuffer(GL_FRAMEBUFFER, s_tmpFbo);
+         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+         glViewport(0, 0, ow, oh);
+@@ -3085,8 +3180,8 @@ static void copyEfb(uint32_t ctrl) {
+         glBindTexture(GL_TEXTURE_2D, s_efbColor);
+         float rect[4] = {fx / float(s_efbW), fy / EFB_H, fw / float(s_efbW), fh / EFB_H};
+         glUniform4fv(s_copyURect, 1, rect);
+-        // the copy's rectangle in EFB pixels (the scaled EFB is scaled(s_efbW) x scaled(EFB_H) of them)
+-        const float pxX = float(scaled(s_efbW)) / float(s_efbW), pxY = float(scaled(EFB_H)) / EFB_H;
++        // the copy's rectangle in EFB pixels (the scaled EFB is scaled(s_efbW) x scaledY(EFB_H) of them)
++        const float pxX = float(scaled(s_efbW)) / float(s_efbW), pxY = float(scaledY(EFB_H)) / EFB_H;
+         const float left = fx * pxX, top = fy * pxY, across = fw * pxX, down = fh * pxY;
+         const float src[4] = {left, top, half ? 0.0f : across / float(ow), down / float(oh)};
+         glUniform4fv(s_copyUSrc, 1, src);
+@@ -3281,15 +3376,15 @@ static uint32_t peekSync(int x, int y, bool depth) {
+     s_syncReads++;
+     uint32_t v = 0;
+     uint8_t px[4] = {0, 0, 0, 0};
+-    glBindFramebuffer(GL_FRAMEBUFFER, efbReadFbo(scaled(x), scaled(y), scaled(x) + 1, scaled(y) + 1,
++    glBindFramebuffer(GL_FRAMEBUFFER, efbReadFbo(scaled(x), scaledY(y), scaled(x) + 1, scaledY(y) + 1,
+                                                  depth ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT));
+     if (depth) {
+         glPixelStorei(GL_PACK_ALIGNMENT, 4);
+-        glReadPixels(scaled(x), scaled(y), 1, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, &v);
++        glReadPixels(scaled(x), scaledY(y), 1, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, &v);
+         return v;
+     }
+     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+-    glReadPixels(scaled(x), scaled(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
++    glReadPixels(scaled(x), scaledY(y), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+     return uint32_t(px[0]) | uint32_t(px[1]) << 8 | uint32_t(px[2]) << 16 | uint32_t(px[3]) << 24;
+ }
+ 
+@@ -3318,7 +3413,7 @@ static GLuint peekSource(bool depth) {
+     const GLuint src = efbReadFbo(0, 0, INT32_MAX, INT32_MAX, bits);
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
+     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_peekFbo);
+-    glBlitFramebuffer(0, 0, scaled(s_efbW), scaled(EFB_H), 0, 0, s_efbW, EFB_H, bits, GL_NEAREST);
++    glBlitFramebuffer(0, 0, scaled(s_efbW), scaledY(EFB_H), 0, 0, s_efbW, EFB_H, bits, GL_NEAREST);
+     return s_peekFbo;
+ }
+ 
+@@ -3437,15 +3532,23 @@ int GXPC_PresentXFB(const void* xfb, int winW, int winH) {
+     auto it = s_xfbs.find(xfb);
+     if (it == s_xfbs.end()) return 0;
+     const Xfb& x = it->second;
++    if (s_windowFormat && g_gxStats) {
++        static int last[4] = {};
++        const int sizes[4] = {winW, winH, x.w, x.h};
++        if (memcmp(last, sizes, sizeof last)) {
++            logmsg("window frame %u: drawable %dx%d, XFB %dx%d", GXPC_FrameCount(), winW, winH, x.w, x.h);
++            memcpy(last, sizes, sizeof last);
++        }
++    }
+     // letterbox to 4:3, or to the widened aspect
+     float aspect = 4.0f / 3.0f * float(s_efbW) / float(EFB_W);
+     int vw = winW, vh = winH;
+-    if (s_post.aspect != 1) {
++    if (!s_windowFormat && s_post.aspect != 1) {
+         if (float(vw) > float(vh) * aspect) vw = int(float(vh) * aspect + 0.5f);
+         else vh = int(float(vw) / aspect + 0.5f);
+     }
+-    const int baseH = int(float(x.h) / s_scale + 0.5f);  // the picture's height at the GameCube's resolution
+-    if (s_post.aspect == 2 && baseH > 0 && vh >= baseH) {
++    const int baseH = int(float(x.h) / s_pixelY + 0.5f);  // the picture's height at the GameCube's resolution
++    if (!s_windowFormat && s_post.aspect == 2 && baseH > 0 && vh >= baseH) {
+         vh = vh / baseH * baseH;
+         vw = int(float(vh) * aspect + 0.5f);
+     }
+@@ -3474,7 +3577,7 @@ void GXPC_ReadEFB(uint8_t* rgba, int* w, int* h) {
+     flushBatch();
+     glcInvalidate();
+     *w = scaled(s_efbW);
+-    *h = scaled(EFB_H);
++    *h = scaledY(EFB_H);
+     if (!rgba) return;
+     glBindFramebuffer(GL_FRAMEBUFFER, efbReadFbo());
+     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+@@ -3505,16 +3608,23 @@ void GXPC_GetLastFrameStats(GXPCStats* out) {
+ }
+ 
+ void GXPC_SetHud(int on) {
+-    if (!s_hudEdges || s_hud == (on != 0)) return;
++    if ((!s_hudEdges && !s_windowFormat && !screenEdgeHud()) || s_hud == (on != 0)) return;
+     flushBatch();
+     s_hud = on != 0;
+-    s_hudPanes.clear();
+-    s_hudAnchor = -1.0f;
++    clearHudPanes();
+ }
+ 
+ // Anchor on the outermost pane that is a piece, not a container; the batch
+ // queued so far keeps its mapping when the anchor moves to another side.
+ static void hudReanchor() {
++    if (screenEdgeHud()) {
++        Dock next = Dock::None;
++        for (const auto& p : s_hudPanes) {
++            if (p.dock != Dock::None) { next = p.dock; break; }
++        }
++        if (next != s_dock) { flushBatch(); s_dock = next; }
++        return;
++    }
+     float now = -1.0f;
+     for (const HudPane& p : s_hudPanes) {
+         if (p.x2 - p.x1 < float(EFB_W) * 3 / 4) {
+@@ -3534,14 +3644,27 @@ void GXPC_SetObjectTint(uint32_t rgba) {
+     s_objectTint = rgba;
+ }
+ 
+-void GXPC_HudPaneBegin(float x1, float x2) {
+-    if (!s_hud) return;
+-    s_hudPanes.push_back({std::min(x1, x2), std::max(x1, x2)});
++int GXPC_ScreenEdgeHud() { return screenEdgeHud(); }
++
++void GXPC_SetGoTrailClip(int on) {
++    if (s_goTrailClip == (on != 0)) return;
++    flushBatch();
++    s_goTrailClip = on != 0;
++}
++
++void GXPC_HudTaggedPane(unsigned tag, float x1, float x2) {
++    if (!s_hud && s_menuScreen == MenuScreen::None) return;
++    if (!s_hudEdges && !screenEdgeHud()) return;
++    const auto dock = s_menuScreen != MenuScreen::None && s_menuScreen != MenuScreen::GameplayHud
++                      ? menuDock(s_menuScreen, tag) : hudDock(tag);
++    s_hudPanes.push_back({std::min(x1, x2), std::max(x1, x2), dock});
+     hudReanchor();
+ }
+ 
++void GXPC_HudPaneBegin(float x1, float x2) { GXPC_HudTaggedPane(0, x1, x2); }
++
+ void GXPC_HudPaneEnd(void) {
+-    if (!s_hud || s_hudPanes.empty()) return;
++    if (s_hudPanes.empty()) return;
+     s_hudPanes.pop_back();
+     hudReanchor();
+ }
+@@ -3563,6 +3686,47 @@ void GXPC_HudPieceEnd(void) {
+     s_hudPieceInHud.pop_back();
+ }
+ 
++gx::MenuScreen GXPC_MenuScreen(const char* name) {
++    if (!strcmp(name, "pause_1.blo")) return MenuScreen::Pause;
++    if (!strcmp(name, "load.blo")) return MenuScreen::Load;
++    if (!strcmp(name, "option.blo")) return MenuScreen::Option;
++    if (!strcmp(name, "scenario_select_1.blo")) return MenuScreen::Episode;
++    if (!strcmp(name, "standard_1.blo")) return MenuScreen::GameplayHud;
++    return MenuScreen::None;
++}
++
++MenuScreen GXPC_SetMenuScreen(MenuScreen screen) {
++    const auto previous = s_menuScreen;
++    if (screenEdgeHud() && s_menuScreen != screen) {
++        flushBatch();
++        s_menuScreen = screen;
++    }
++    return previous;
++}
++
++void GXPC_MenuPieceBegin(Dock dock, float left, float right) {
++    if (screenEdgeHud()) { flushBatch(); s_manualDock = dock; }
++    else if (left != right) GXPC_HudPieceBegin(left, right);
++}
++
++void GXPC_MenuPieceEnd() {
++    if (s_manualDock != Dock::None) { flushBatch(); s_manualDock = Dock::None; }
++    else GXPC_HudPieceEnd();
++}
++
++bool GXPC_RadarBegin(RadarPlace::Value place, float radius, RadarLayout* layout) {
++    if (!s_hud || !screenEdgeHud()) return false;
++    *layout = radarLayout(s_efbW, s_tall, place, radius);
++    flushBatch();
++    s_radarHud = true;
++    return true;
++}
++
++void GXPC_RadarEnd() {
++    flushBatch();
++    s_radarHud = false;
++}
++
+ void GXPC_SetSplitView(int on, float x, float y, float w, float h) {
+     flushBatch();
+     s_split.on = on != 0;
+@@ -3593,6 +3757,8 @@ void GXPC_SetWidescreen(float widthOver43) {
+     if (s_ready) return;  // the EFB size is fixed once it exists
+     s_wide = widthOver43 > 1.0f ? widthOver43 : 1.0f;
+ }
++int GXPC_WindowFormat(void) { return s_windowFormat; }
++float GXPC_VerticalGain(void) { return s_tall; }
+ float GXPC_GetWidescreen(void) { return s_wide; }
+ 
+ double GXPC_GxSeconds(void) { return s_gxSeconds + g_decodeSeconds; }
+diff --git a/platform/gx/src/gx_settings.cpp b/platform/gx/src/gx_settings.cpp
+index e217438..094f4af 100644
+--- a/platform/gx/src/gx_settings.cpp
++++ b/platform/gx/src/gx_settings.cpp
+@@ -242,12 +242,12 @@ int available(int id) {
+     if (!rendererReady()) return 0;
+     build();
+     switch (id) {
+-    case RESOLUTION: return !upscaling(postSettings().filter);  // the upscaling mode sets it then
++    case RESOLUTION: return !rendererWindowFormat() && !upscaling(postSettings().filter);  // the upscaling mode sets it then
+     case MSAA: return rendererMaxSamples() >= 2;
+     case ANISOTROPIC: return s_maxAniso >= 2.0f;
+     case FSR_MODE: {
+         const int filter = postSettings().filter;
+-        return platformHasWindow() && (filter == 3 || filter == 4);
++        return platformHasWindow() && !rendererWindowFormat() && (filter == 3 || filter == 4);
+     }
+     case FULLSCREEN_SIZE: return platformHasWindow() && platformExclusive();
+     case MONITOR: return platformDisplayCount() >= 2;
+diff --git a/platform/gx/src/gx_settings_extra.cpp b/platform/gx/src/gx_settings_extra.cpp
+index ed5aec3..ae05180 100644
+--- a/platform/gx/src/gx_settings_extra.cpp
++++ b/platform/gx/src/gx_settings_extra.cpp
+@@ -82,6 +82,8 @@ int offOnCount() { return 2; }
+ const char* offOnName(int i) { return i == 1 ? "On" : i == 0 ? "Off" : ""; }
+ 
+ // ------------------------------------------------------------------ screen format
++// What setupObjects used when it constructed this area's camera and menus.
++float s_areaWide = 1.0f;
+ const float kSameWide = 0.002f;
+ std::atomic<float> s_pendingWide{0.0f};  // the width chosen, 0 while it is the one in force
+ 
+@@ -91,7 +93,7 @@ const Values& wideValues() {
+     if (!built) {
+         built = true;
+         // the widths of 16:10, 16:9 and 21:9 over 4:3
+-        list = numbers({1.0f, 1.2f, 4.0f / 3.0f, 1.75f}, GXPC_GetWidescreen(), kSameWide, [](float v, char* out, size_t n) {
++        list = numbers({1.0f, 1.2f, 4.0f / 3.0f, 1.75f}, rendererWindowFormat() ? 4.0f / 3.0f : GXPC_GetWidescreen(), kSameWide, [](float v, char* out, size_t n) {
+             const auto is = [&](float w) { return fabsf(v - w) < kSameWide; };
+             if (v < 1.0f + kSameWide) snprintf(out, n, "Original (4 by 3)");
+             else if (is(1.2f)) snprintf(out, n, "16 by 10");
+@@ -99,6 +101,8 @@ const Values& wideValues() {
+             else if (is(1.75f)) snprintf(out, n, "21 by 9");
+             else snprintf(out, n, "Wide %.2f", double(v * 4.0f / 3.0f));
+         });
++        list.value.push_back(-1.0f);
++        list.name.push_back("Window");
+     }
+     return list;
+ }
+@@ -106,7 +110,7 @@ const Values& wideValues() {
+ // The width the frame has, or will have once the next area is made.
+ float wideAfter() {
+     const float pending = s_pendingWide.load();
+-    return pending > 0.0f ? pending : GXPC_GetWidescreen();
++    return pending != 0.0f ? pending : rendererWindowFormat() ? -1.0f : GXPC_GetWidescreen();
+ }
+ 
+ int wideAvailable() { return rendererReady(); }
+@@ -118,17 +122,19 @@ int wideSet(int i) {
+     const Values& list = wideValues();
+     if (i < 0 || i >= int(list.value.size())) return 0;
+     const float v = list.value[size_t(i)];
+-    s_pendingWide = fabsf(v - GXPC_GetWidescreen()) < kSameWide ? 0.0f : v;
++    s_pendingWide = fabsf(v - (rendererWindowFormat() ? -1.0f : GXPC_GetWidescreen())) < kSameWide ? 0.0f : v;
+     return 1;
+ }
+ 
+ // ------------------------------------------------------------------ screen icons at the edges
+-int hudAvailable() { return rendererReady() && wideAfter() > 1.0f + kSameWide; }
+-int hudGet() { return rendererHudEdges() ? 1 : 0; }
++int hudAvailable() { return rendererReady() && (wideAfter() < 0.0f || wideAfter() > 1.0f + kSameWide); }
++int hudCount() { return 3; }
++const char* hudName(int i) { return i == 2 ? "Screen edges" : i == 1 ? "Horizontal edges" : "16:9 area"; }
++int hudGet() { return rendererHudPosition(); }
+ 
+ int hudSet(int i) {
+-    if (i < 0 || i > 1) return 0;
+-    rendererSetHudEdges(i == 1);
++    if (i < 0 || i >= hudCount()) return 0;
++    rendererSetHudPosition(i);
+     return 1;
+ }
+ 
+@@ -296,10 +302,10 @@ int warmupSet(int i) {
+ 
+ const PortSetting kSettings[] = {
+     {"widescreen", PORT_SETTINGS_PAGE_DISPLAY, 50, "Screen Format",
+-     "A wider view, with the HUD and menus kept in the middle. From the next area.", 1, wideAvailable, wideCount,
++     "Window fits the picture to the window. From the next area.", 1, wideAvailable, wideCount,
+      wideName, wideGet, wideSet},
+-    {"hudEdges", PORT_SETTINGS_PAGE_DISPLAY, 55, "Screen Icons At Edges",
+-     "With a wide view, moves the HUD's counters to the edges of the screen.", 0, hudAvailable, offOnCount, offOnName,
++    {"hudEdges", PORT_SETTINGS_PAGE_DISPLAY, 55, "HUD Position",
++     "Screen edges docks the HUD and menu chrome. The content stays centred.", 0, hudAvailable, hudCount, hudName,
+      hudGet, hudSet},
+     {"hdr", PORT_SETTINGS_PAGE_DISPLAY, 110, "HDR",
+      "Shows the picture in HDR. Needs Windows HDR turned on for this display.", 0, hdrToggleAvailable, offOnCount,
+@@ -352,13 +358,18 @@ const PortSetting* gx_port_settings_extra(int* count) {
+ // builds the frame at the width the menu chose, if it chose one, and returns the width in force.
+ float GXPC_ApplyWidescreen(void) {
+     const float want = s_pendingWide.exchange(0.0f);
+-    if (want > 0.0f && rendererReady() && fabsf(want - GXPC_GetWidescreen()) >= kSameWide) {
++    if (want != 0.0f && rendererReady()) {
+         bool ok = true;
+-        glt::sync([&] { ok = rendererSetWide(want); });
++        glt::sync([&] { ok = rendererSetWide(want < 0.0f ? 0.0f : want); });
+         if (!ok) logmsg("widescreen: a frame %.3f times 4:3 wide did not fit; keeping %.3f", double(want),
+                         double(GXPC_GetWidescreen()));
+     }
+-    return GXPC_GetWidescreen();
++    s_areaWide = GXPC_GetWidescreen();
++    return s_areaWide;
++}
++
++float GXPC_HorizontalGain(void) {
++    return rendererWindowFormat() ? GXPC_GetWidescreen() / s_areaWide : 1.0f;
+ }
+ 
+ }  // extern "C"
+diff --git a/platform/gx/src/gx_settings_extra.h b/platform/gx/src/gx_settings_extra.h
+index 6e7a7ab..ef6aafd 100644
+--- a/platform/gx/src/gx_settings_extra.h
++++ b/platform/gx/src/gx_settings_extra.h
+@@ -10,8 +10,8 @@ namespace gx {
+ // with the old frame back, when the new one does not fit. The gameplay HUD's pieces at the screen
+ // edges apply in widescreen only (the game thread).
+ bool rendererSetWide(float widthOver43);
+-void rendererSetHudEdges(bool on);
+-bool rendererHudEdges();
++void rendererSetHudPosition(int position);
++int rendererHudPosition();
+ 
+ // gx_hdr.cpp. The HDR picture's look. Paper white and peak are in nits and used with calibration
+ // off; with it on they are what Windows reports (the auto ones). Contrast, saturation and
+diff --git a/platform/gx/src/gx_window_layout.h b/platform/gx/src/gx_window_layout.h
+index 5b1686f..b20768b 100644
+--- a/platform/gx/src/gx_window_layout.h
++++ b/platform/gx/src/gx_window_layout.h
+@@ -5,6 +5,16 @@
+ 
+ namespace gx {
+ struct WindowArea { int x, y, w, h; };
++// Extend the 16:9 reference view in one axis. Width is in units of the
++// game's 4:3 frame; tall is the gain in vertical tangent (not in degrees).
++struct WindowView { float wide, tall; };
++inline WindowView windowView(int w, int h) {
++    const float reference = 16.0f / 9.0f;
++    const float referenceWide = 4.0f / 3.0f;
++    const float aspect = w > 0 && h > 0 ? float(w) / h : reference;
++    // Clamp in 4:3 units: x87 can keep the scaled 16:9 aspect below the float 4:3 floor.
++    return {std::max(referenceWide, aspect * 0.75f), std::max(1.0f, reference / aspect)};
++}
+ struct WindowBorders { int top, left, bottom, right; };
+ 
+ // Desktop coordinates are SDL window units, not high-DPI framebuffer pixels.
+diff --git a/platform/gx/tests/gx_hudtest.cpp b/platform/gx/tests/gx_hudtest.cpp
+new file mode 100644
+index 0000000..5e9479a
+--- /dev/null
++++ b/platform/gx/tests/gx_hudtest.cpp
+@@ -0,0 +1,59 @@
++#include "gx_hud_layout.h"
++#include <cstdio>
++#include <cstdlib>
++
++using namespace gx;
++
++static bool overlaps(HudBounds a, HudBounds b) {
++    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
++}
++
++// Also emits the same resting envelopes the renderer uses, for offline review.
++int main(int argc, char** argv) {
++    for (int i = 1; i < argc; ++i) {
++        int w, h;
++        if (std::sscanf(argv[i], "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0) return 1;
++        const auto view = windowView(w, h);
++        const int width = int(hudFrameWidth * view.wide + 1) & ~1;
++        const float dx = (width - hudFrameWidth) / 2 * hudCanvasWidth / hudFrameWidth;
++        const float dy = (view.tall - 1) * hudCanvasHeight / 2;
++        const auto onScreen = [&](HudBounds b) {
++            return b.left >= -dx - .001f && b.right <= hudCanvasWidth + dx + .001f &&
++                   b.top >= -dy - .001f && b.bottom <= hudCanvasHeight + dy + .001f;
++        };
++        const auto dock = [&](HudBounds b, Dock side) {
++            const auto p = hudLayout(width, view.tall, side);
++            const float x = p.xOffset * hudCanvasWidth / hudFrameWidth - dx;
++            const float y = p.yOffset / p.yScale * hudCanvasHeight / hudFrameHeight;
++            return HudBounds{b.left * p.xScale + x, b.top + y, b.right * p.xScale + x, b.bottom + y};
++        };
++        const auto emit = [&](const char* name, HudBounds b) {
++            if (!onScreen(b)) std::abort();
++            std::printf("%s %f %f %f %f %f %f %s\n", argv[i], hudCanvasWidth + 2*dx, hudCanvasHeight + 2*dy,
++                        b.left + dx, b.top + dy, b.right - b.left, b.bottom - b.top, name);
++        };
++        const auto health = dock(healthBounds, hudDock('l_0'));
++        const auto fludd = dock(fluddBounds, hudDock('w_0'));
++        const auto lives = dock(livesBounds, hudDock('m_0'));
++        const auto counters = dock(counterBounds, hudDock('s_0'));
++        emit("Health", health);
++        emit("FLUDD", fludd);
++        emit("Lives", lives);
++        emit("Counters", counters);
++        for (auto place : {RadarPlace::Corner, RadarPlace::Yield, RadarPlace::Beside, RadarPlace::Below, RadarPlace::BottomLeft}) {
++            for (int pct = 40; pct <= 250; ++pct) {
++                const float want = .6f * pct;
++                const auto p = radarLayout(width, view.tall, place, want);
++                const HudBounds radar{p.x - p.radius, p.y - p.radius,
++                                      p.x + p.radius, p.y + p.radius + radarCaptionDepth};
++                if (p.radius < 24 || p.radius > want || !onScreen(radar) || overlaps(health, radar) ||
++                    overlaps(fludd, radar) || overlaps(lives, radar) || overlaps(counters, radar)) {
++                    std::fprintf(stderr, "%s: radar placement %d at %d%% overlaps the HUD or does not fit\n", argv[i], place, pct);
++                    return 1;
++                }
++                if (place == RadarPlace::Below && pct == 250) emit("Radar + zoom", radar);
++            }
++        }
++    }
++    return argc > 1 ? 0 : 1;
++}
+diff --git a/platform/gx/tests/gx_windowtest.cpp b/platform/gx/tests/gx_windowtest.cpp
+index d308feb..97ce713 100644
+--- a/platform/gx/tests/gx_windowtest.cpp
++++ b/platform/gx/tests/gx_windowtest.cpp
+@@ -34,6 +34,15 @@ static void checkLayout(gx::WindowArea desktop, double aspect, int scale, gx::Wi
+ }
+ 
+ int main(int argc, char** argv) {
++    for (auto size : {gx::WindowArea{0, 0, 1920, 1080}, {0, 0, 2448, 1848}, {0, 0, 1600, 1200},
++                      {0, 0, 1240, 1080}, {0, 0, 2560, 1080}, {0, 0, 5120, 1440}, {0, 0, 640, 480},
++                      {0, 0, 1919, 1080}, {0, 0, 1921, 1080}}) {
++        const auto view = gx::windowView(size.w, size.h);
++        expect(std::abs((4.0 / 3 * view.wide / view.tall) - double(size.w) / size.h) < 1e-5,
++               "projection matches drawable aspect");
++        expect(view.wide >= 4.0f / 3 && view.tall >= 1, "neither axis loses any of the reference frame");
++        expect(view.wide == 4.0f / 3 || view.tall == 1, "only one axis expands");
++    }
+     const gx::WindowArea desktops[] = {{0, 40, 1920, 1000}, {0, 0, 1366, 728}, {0, 24, 1280, 656},
+         {0, 0, 640, 480}, {0, 0, 320, 240}, {-1920, 120, 1920, 1040}, {1920, -1080, 1080, 1920},
+         {0, 24, 1512, 920}, {0, 0, 3840, 2120}};
+diff --git a/platform/misc/port_settings.cpp b/platform/misc/port_settings.cpp
+index 87a5cca..099ab68 100644
+--- a/platform/misc/port_settings.cpp
++++ b/platform/misc/port_settings.cpp
+@@ -171,13 +171,14 @@ struct Words {
+     Word words[7];
+ };
+ const Words kWords[] = {
++    {"hudEdges", {{"16:9 area", "false"}, {"Horizontal edges", "true"}, {"Screen edges", "\"screen\""}}},
+     {"graphicsPreset", {{"Low", "\"low\""}, {"Medium", "\"medium\""}, {"High", "\"high\""}, {"Ultra", "\"ultra\""}, {"Custom", "\"custom\""}}},
+     {"presentFilter", {{"Bilinear", "\"bilinear\""}, {"Sharp", "\"sharp\""}, {"Nearest", "\"nearest\""}, {"FSR 1", "\"fsr\""}, {"NIS", "\"nis\""}}},
+     {"fsrMode", {{"Native", "\"native\""}, {"Quality", "\"quality\""}, {"Balanced", "\"balanced\""}, {"Performance", "\"performance\""},
+                  {"Ultra Performance", "\"ultraperformance\""}}},
+     {"textureLoading", {{"Per Stage", "\"stage\""}, {"All At Once", "\"all\""}, {"While Playing", "\"play\""}}},
+     {"fullscreenMode", {{"Borderless", "\"desktop\""}, {"Exclusive", "\"exclusive\""}}},
+-    {"widescreen", {{"Original (4 by 3)", "\"off\""}, {"16 by 10", "\"16:10\""}, {"16 by 9", "\"16:9\""}, {"21 by 9", "\"21:9\""}}},
++    {"widescreen", {{"Original (4 by 3)", "\"off\""}, {"16 by 10", "\"16:10\""}, {"16 by 9", "\"16:9\""}, {"21 by 9", "\"21:9\""}, {"Window", "\"window\""}}},
+     {"aspect", {{"Keep", "\"keep\""}, {"Stretch", "\"stretch\""}, {"Whole Multiples", "\"integer\""}}},
+     {"colorSpace", {{"Off", "\"off\""}, {"NTSC-M", "\"ntsc-m\""}, {"NTSC-J", "\"ntsc-j\""}, {"PAL", "\"pal\""}}},
+     {"gameGamma", {{"Off", "\"off\""}, {"2.2", "\"2.2\""}, {"2.35", "\"2.35\""}, {"2.5", "\"2.5\""}, {"2.8", "\"2.8\""}}},
+diff --git a/platform/port_runtime.cpp b/platform/port_runtime.cpp
+index 23a5fa2..20d3aa9 100644
+--- a/platform/port_runtime.cpp
++++ b/platform/port_runtime.cpp
+@@ -846,7 +846,7 @@ static const struct {
+ 	{ "hd_cutscenes", "SMS_HD_CUTSCENES" }, // a pack folder (plays without HD textures too); 0 disables
+ 	{ "eclipse_sunshine_movies", "SMS_ECLIPSE_SUNSHINE_MOVIES" }, // Sunshine disc for Eclipse's movies; 0 for none
+ 	{ "widescreen", "SMS_WIDESCREEN" },
+-	{ "widescreen_hud", "SMS_WIDESCREEN_HUD" }, // centre or edges
++	{ "widescreen_hud", "SMS_WIDESCREEN_HUD" }, // centre, edges or screen
+ 	{ "frame_rate", "SMS_FRAME_RATE" },         // 30, 60 (default), or 120
+ 	{ "mod", "SMS_MOD" },
+ 	{ "character", "SMS_CHARACTER" }, // mario (default), or an archive in mods/characters/<id>.szs
+diff --git a/settings.txt b/settings.txt
+index c83e199..3211326 100644
+--- a/settings.txt
++++ b/settings.txt
+@@ -23,9 +23,10 @@ texture_packs = on
+ 
+ # Widescreen: off, 16:9, 21:9, 16:10 (or on for 16:9). The game sees a wider
+ # view; the HUD and menus stay at 4:3 in the middle.
++# window fits the drawable: more world above and below 16:9, or at the sides.
+ widescreen = on
+-# With widescreen, where the gameplay HUD goes: centre (with the menus), or
+-# edges (counters to the left edge, the water gauge to the right one).
++# HUD position: centre (default), edges (legacy horizontal placement),
++# or screen (dock gameplay HUD groups and menu chrome at normal size).
+ # widescreen_hud = centre
+ 
+ # Frame rate for the title, file select, episode select and stages: 30 (GameCube
+diff --git a/src/pause_tracker.cpp b/src/pause_tracker.cpp
+index 6c448b0..50e1331 100644
+--- a/src/pause_tracker.cpp
++++ b/src/pause_tracker.cpp
+@@ -41,8 +41,7 @@
+ 
+ // sms_gx widescreen: with the HUD at the screen edges (SMS_WIDESCREEN_HUD=edges)
+ // the tracker goes to the left edge with the counters above it
+-extern "C" void GXPC_HudPieceBegin(float x1, float x2);
+-extern "C" void GXPC_HudPieceEnd(void);
++#include "sms_gx/gx_menu_layout.h"
+ 
+ namespace {
+ 
+@@ -318,7 +317,7 @@ void PauseTrackerDraw(const JDrama::TRect& viewport, u8 alpha)
+ 	J2DOrthoGraph graph(viewport);
+ 	graph.setPort(); // the menu's screen left its own projection
+ 	graph.setup2D();
+-	GXPC_HudPieceBegin(kLeft - 10.0f, kLeft - 10.0f + kBrushW);
++	GXPC_MenuPieceBegin(gx::dock::BottomLeft, kLeft - 10.0f, kLeft - 10.0f + kBrushW);
+ 	nameRow(alpha);
+ 	const Tally& t = sTally[sWorld];
+ 	f32 y          = kShineY;
+@@ -328,5 +327,5 @@ void PauseTrackerDraw(const JDrama::TRect& viewport, u8 alpha)
+ 	}
+ 	if (t.allBlueCoins)
+ 		counterRow(sBlueCoinArt, t.blueCoins, t.allBlueCoins, y, alpha);
+-	GXPC_HudPieceEnd();
++	GXPC_MenuPieceEnd();
+ }
+diff --git a/src/radar.cpp b/src/radar.cpp
+index d6519e0..c8c30aa 100644
+--- a/src/radar.cpp
++++ b/src/radar.cpp
+@@ -58,6 +58,7 @@
+ #include <System/StageUtil.hpp>
+ #include <dolphin/pad.h>
+ #include <dolphin/gx.h>
++#include <dolphin/mtx.h>
+ #include <dolphin/os.h>
+ #include <math.h>
+ #include <stdint.h>
+@@ -68,6 +69,7 @@
+ #include "port_framerate.h"
+ #include "port_radar.h"
+ #include "sms_modhook.h"
++#include "sms_gx/gx_radar_layout.h"
+ 
+ extern "C" void* port_low_alloc(unsigned long size);
+ extern "C" void GXPC_HudPaneBegin(float x1, float x2);
+@@ -114,14 +116,8 @@ f32 sRadius   = kRadius;
+ 
+ // SMS_RADAR_PLACE (radar_place): how the radar and the life meter share the
+ // top right
+-enum Place {
+-	kCorner,     // corner: the top right, under the meter when it comes
+-	kYield,      // yield: the top right, pushed down under the meter while it is there
+-	kBeside,     // beside: the top right, a little smaller to the meter's left while it is there
+-	kBelow,      // below: always under the meter's place, so neither moves
+-	kBottomLeft, // bottom_left: the bottom left, across from the FLUDD gauge
+-};
+-Place sPlace = kYield;
++namespace RadarPlace = gx::RadarPlace;
++RadarPlace::Value sPlace = RadarPlace::Yield;
+ // the life meter's place at rest (its back, l_ba, in the HUD's 2D units)
+ const f32 kLifeX1 = 500.0f, kLifeY1 = 50.0f, kLifeX2 = 574.0f, kLifeY2 = 121.0f;
+ const f32 kLifeRays    = 1.2f;  // its rays reach past its back: its round width, as a part of the back's
+@@ -1040,7 +1036,7 @@ void RadarDraw(const JDrama::TRect& viewport, f32 lifeX1, f32 lifeY1, f32 lifeX2
+ 			static const char* const names[] = { "corner", "yield", "beside", "below", "bottom_left" };
+ 			for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+ 				if (!strcmp(p, names[i]))
+-					sPlace = (Place)i;
++					sPlace = static_cast<RadarPlace::Value>(i);
+ 		}
+ 		sWin[0].tex = (u8*)port_low_alloc(kWin * kWin * 4);
+ 		sWin[1].tex = (u8*)port_low_alloc(kWin * kWin * 4);
+@@ -1086,56 +1082,73 @@ void RadarDraw(const JDrama::TRect& viewport, f32 lifeX1, f32 lifeY1, f32 lifeX2
+ 	const f32 mx = gpMarioPos->x, mz = gpMarioPos->z;
+ 	updateWindow(mx, mz);
+ 
+-	// its place (Place): at the top right of the frame, clear of the HUD's
+-	// lives counter, unless the life meter needs it
+-	f32 R = sRadius, cx = viewport.x2 - kMargin - R, cy = viewport.y1 + kMargin + 6.0f + R;
+-	// the meter in the radar's way: on screen and over its place (not in the
+-	// middle of the frame, where it first comes in)
+-	const bool life = lifeY2 > 0.0f && lifeY2 > lifeY1 && lifeX2 > cx - R && lifeX1 < cx + R && lifeY1 < cy + R;
+-	switch (sPlace) {
+-	case kCorner:
+-		break;
+-	case kYield: // riding down and up under it as it comes and goes
+-		if (life && lifeY2 + kPlaceGap + R > cy)
+-			cy = lifeY2 + kPlaceGap + R;
+-		break;
+-	case kBeside: // beside its place at rest, the rays clear
+-		if (life) {
+-			R *= kBesideScale;
+-			cx = (kLifeX1 + kLifeX2) * 0.5f - (kLifeX2 - kLifeX1) * 0.5f * kLifeRays - kPlaceGap - R;
+-			cy = (kLifeY1 + kLifeY2) * 0.5f;
+-		}
+-		break;
+-	case kBelow:
+-		cy = kLifeY2 + kPlaceGap + R;
+-		break;
+-	case kBottomLeft:
+-		cx = viewport.x1 + kMargin + R;
+-		cy = viewport.y2 - kMargin - 10.0f - R;
+-		break;
+-	}
+-	if (sPlaceR <= 0.0f || sAlpha <= 0.125f * frames60) { // shown again: straight there
+-		sPlaceX = cx;
+-		sPlaceY = cy;
+-		sPlaceR = R;
++	// Use the same projection for all draws, including the border, arrows and label.
++	J2DOrthoGraph graph(viewport);
++	graph.setPort();
++	graph.setup2D();
++	gx::RadarLayout fitted;
++	const bool edgeFit = GXPC_RadarBegin(sPlace, sRadius, &fitted);
++	f32 R, cx, cy;
++	if (edgeFit) {
++		// Match the policy's full HUD viewport. The legacy radar's graph
++		// otherwise clips the extra space at the centred frame's scissor.
++		GXSetViewport(0, 0, 640, 448, 0.0f, 1.0f);
++		GXSetScissor(0, 0, 640, 448);
++		Mtx44 ortho;
++		C_MTXOrtho(ortho, 0.0f, 480.0f, 0.0f, 600.0f, -1.0f, 1.0f);
++		GXSetProjection(ortho, GX_ORTHOGRAPHIC);
++		R = fitted.radius;
++		cx = fitted.x;
++		cy = fitted.y;
+ 	} else {
+-		const f32 ease = 1.0f - powf(1.0f - kPlaceEase, frames60);
+-		sPlaceX += (cx - sPlaceX) * ease;
+-		sPlaceY += (cy - sPlaceY) * ease;
+-		sPlaceR += (R - sPlaceR) * ease;
++		// its place (Place): at the top right of the frame, clear of the HUD's
++		// lives counter, unless the life meter needs it
++		R = sRadius;
++		cx = viewport.x2 - kMargin - R;
++		cy = viewport.y1 + kMargin + 6.0f + R;
++		// the meter in the radar's way: on screen and over its place (not in the
++		// middle of the frame, where it first comes in)
++		const bool life = lifeY2 > 0.0f && lifeY2 > lifeY1 && lifeX2 > cx - R && lifeX1 < cx + R && lifeY1 < cy + R;
++		switch (sPlace) {
++		case RadarPlace::Corner:
++			break;
++		case RadarPlace::Yield: // riding down and up under it as it comes and goes
++			if (life && lifeY2 + kPlaceGap + R > cy)
++				cy = lifeY2 + kPlaceGap + R;
++			break;
++		case RadarPlace::Beside: // beside its place at rest, the rays clear
++			if (life) {
++				R *= kBesideScale;
++				cx = (kLifeX1 + kLifeX2) * 0.5f - (kLifeX2 - kLifeX1) * 0.5f * kLifeRays - kPlaceGap - R;
++				cy = (kLifeY1 + kLifeY2) * 0.5f;
++			}
++			break;
++		case RadarPlace::Below:
++			cy = kLifeY2 + kPlaceGap + R;
++			break;
++		case RadarPlace::BottomLeft:
++			cx = viewport.x1 + kMargin + R;
++			cy = viewport.y2 - kMargin - 10.0f - R;
++			break;
++		}
++		if (sPlaceR <= 0.0f || sAlpha <= 0.125f * frames60) { // shown again: straight there
++			sPlaceX = cx;
++			sPlaceY = cy;
++			sPlaceR = R;
++		} else {
++			const f32 ease = 1.0f - powf(1.0f - kPlaceEase, frames60);
++			sPlaceX += (cx - sPlaceX) * ease;
++			sPlaceY += (cy - sPlaceY) * ease;
++			sPlaceR += (R - sPlaceR) * ease;
++		}
++		R  = sPlaceR;
++		cx = sPlaceX;
++		cy = sPlaceY;
++		GXPC_HudPaneBegin(cx - R, cx + R);
+ 	}
+-	R  = sPlaceR;
+-	cx = sPlaceX;
+-	cy = sPlaceY;
+ 	const f32 mapR  = R * kMapR / (kTex * 0.5f); // the map's radius on screen
+ 	const f32 scale = mapR / sZoom;              // 2D units per world unit (x right, z down)
+ 
+-	// a 2D of its own on the viewport (the HUD's has its own projection by now)
+-	J2DOrthoGraph graph(viewport);
+-	graph.setPort();
+-	graph.setup2D();
+-	GXPC_HudPaneBegin(cx - R, cx + R);
+-
+ 	// the map, a little past kMapR so the border's inner edge covers its own
+ 	const f32 perTexel = R / (kTex * 0.5f); // 2D units per texel of the border's texture
+ 	mapFan(cx, cy, (kMapR + 2.5f) * perTexel, mx, mz, scale, sAlpha);
+@@ -1197,8 +1210,16 @@ void RadarDraw(const JDrama::TRect& viewport, f32 lifeX1, f32 lifeY1, f32 lifeX2
+ 		// as the reach in metres (the system font has no %)
+ 		char label[24];
+ 		snprintf(label, sizeof label, "%d m", (int)(sZoom / 100.0f + 0.5f));
+-		text(label, cx, cy + R + 2.0f, 13.0f, sAlpha * clamp01(sZoomShown / 15.0f));
++		const f32 labelH = 13.0f;
++		const f32 labelW = textWidth(label, labelH) + 3.0f;
++		text(label, cx, cy + R + 2.0f, edgeFit && labelW > 2 * R ? labelH * (2 * R - 3) / (labelW - 3) : labelH,
++		     sAlpha * clamp01(sZoomShown / 15.0f));
+ 	}
+ 
+-	GXPC_HudPaneEnd();
++	if (edgeFit) {
++		GXPC_RadarEnd();
++		graph.setPort();
++	} else {
++		GXPC_HudPaneEnd();
++	}
+ }
+diff --git a/src/savestate_menu.cpp b/src/savestate_menu.cpp
+index 730a523..dbd6256 100644
+--- a/src/savestate_menu.cpp
++++ b/src/savestate_menu.cpp
+@@ -40,8 +40,7 @@
+ 
+ // sms_gx widescreen: with the HUD at the screen edges (SMS_WIDESCREEN_HUD=edges)
+ // the list goes to the left edge and the pictures to the right one
+-extern "C" void GXPC_HudPieceBegin(float x1, float x2);
+-extern "C" void GXPC_HudPieceEnd(void);
++#include "sms_gx/gx_menu_layout.h"
+ 
+ namespace {
+ 
+@@ -278,7 +277,7 @@ void SaveStateMenuDraw(const JDrama::TRect& screen)
+ 	fill(width / 2, height / 2, width, height, 0.0f, 0x000014C8, alpha);
+ 
+ 	// the heading, with the buttons that opened it, over the list
+-	GXPC_HudPieceBegin(kListX, kListX + kRowW);
++	GXPC_MenuPieceBegin(gx::dock::TopLeft, kListX, kListX + kRowW);
+ 	f32 x = 28.0f + text("LOAD SAVE STATE", 28.0f, 14.0f, 22.0f, kWhite, LEFT, alpha) + 12.0f;
+ 	PortSaveStateHint hint;
+ 	port_savestate_hint(&hint);
+@@ -293,14 +292,18 @@ void SaveStateMenuDraw(const JDrama::TRect& screen)
+ 		}
+ 	}
+ 
++	GXPC_MenuPieceEnd();
++
+ 	if (sCount == 0) {
+-		GXPC_HudPieceEnd();
+ 		text("No save states yet", width / 2, 180.0f, 20.0f, kWhite, CENTRE, alpha);
+ 		text("Save one in a level with the buttons above", width / 2, 210.0f, 13.0f, kPale, CENTRE, alpha);
++		GXPC_MenuPieceBegin(gx::dock::Bottom);
+ 		text("# Back", width / 2, height - 36.0f, 15.0f, kWhite, CENTRE, alpha);
++		GXPC_MenuPieceEnd();
+ 		return;
+ 	}
+ 
++	GXPC_MenuPieceBegin(gx::dock::Centre, kListX, kListX + kRowW);
+ 	// the list: the rows near the selection, sliding as it moves
+ 	const int first = (int)sListFirst;
+ 	for (int i = first - 1; i <= first + kListRows; i++) {
+@@ -311,10 +314,10 @@ void SaveStateMenuDraw(const JDrama::TRect& screen)
+ 			continue;
+ 		drawRow(i, y, alpha);
+ 	}
+-	GXPC_HudPieceEnd();
++	GXPC_MenuPieceEnd();
+ 
+ 	const f32 kPictureX = width - kPictureFromRight;
+-	GXPC_HudPieceBegin(kPictureX - kPictureW / 2, width - 28.0f);
++	GXPC_MenuPieceBegin(gx::dock::Centre, kPictureX - kPictureW / 2, width - 28.0f);
+ 	// the pictures, scrolling as the list does: the selection in front, the
+ 	// states before and after it behind, above and below, where the stack
+ 	// has slid to (sShown); the farthest first
+@@ -349,12 +352,17 @@ void SaveStateMenuDraw(const JDrama::TRect& screen)
+ 			cx += icon(sArt.life, cx, 362.0f, 20.0f, alpha) + 2.0f;
+ 			count(sArt, st->lives, cx, 363.0f, 16.0f, alpha);
+ 		}
++	}
++	GXPC_MenuPieceEnd();
++	if (st) {
++		GXPC_MenuPieceBegin(gx::dock::TopRight, kPictureX - kPictureW / 2, width - 28.0f);
+ 		char position[24];
+ 		snprintf(position, sizeof position, "%d of %d", sSelected + 1, sCount);
+ 		text(position, width - 28.0f, 20.0f, 12.0f, kPale, RIGHT, alpha);
++		GXPC_MenuPieceEnd();
+ 	}
+-	GXPC_HudPieceEnd();
+ 
++	GXPC_MenuPieceBegin(gx::dock::Bottom);
+ 	// a note, then the buttons (the font's button glyphs, as the game writes them)
+ 	const char* note = sNote;
+ 	if (!note[0] && st && st->sameGame && !st->exact)
+@@ -362,4 +370,5 @@ void SaveStateMenuDraw(const JDrama::TRect& screen)
+ 	if (note[0])
+ 		text(note, width / 2, height - 62.0f, 12.0f, kNoteColour, CENTRE, alpha);
+ 	text("@ Load     \xA5 Delete     # Back", width / 2, height - 36.0f, 15.0f, kWhite, CENTRE, alpha);
++	GXPC_MenuPieceEnd();
+ }
+diff --git a/src/settings_menu.cpp b/src/settings_menu.cpp
+index 205a8d3..75812b1 100644
+--- a/src/settings_menu.cpp
++++ b/src/settings_menu.cpp
+@@ -25,6 +25,7 @@
+ #include <stdio.h>
+ 
+ #include "port_menu_draw.h"
++#include "sms_gx/gx_menu_layout.h"
+ #include "port_settings.h"
+ #include "port_settings_menu.h"
+ 
+@@ -310,11 +311,15 @@ void SettingsMenuDraw(const JDrama::TRect& screen)
+ 	for (char* c = heading; *c; c++)
+ 		if (*c >= 'a' && *c <= 'z')
+ 			*c -= 'a' - 'A';
++	GXPC_MenuPieceBegin(gx::dock::TopLeft);
+ 	text(heading, 28.0f, 14.0f, 22.0f, kWhite, LEFT, alpha);
++	GXPC_MenuPieceEnd();
++	GXPC_MenuPieceBegin(gx::dock::TopRight);
+ 	char position[24];
+ 	snprintf(position, sizeof position, "%d of %d", sSelected + 1, sRowCount);
+ 	text(position, width - 28.0f, 20.0f, 12.0f, kPale, RIGHT, alpha);
+ 
++	GXPC_MenuPieceEnd();
+ 	// the rows near the selection, sliding as it moves
+ 	const int first = (int)sFirst;
+ 	for (int i = first - 1; i <= first + kVisibleRows; i++) {
+@@ -326,6 +331,7 @@ void SettingsMenuDraw(const JDrama::TRect& screen)
+ 		drawRow(i, y, alpha);
+ 	}
+ 
++	GXPC_MenuPieceBegin(gx::dock::Bottom);
+ 	// what the option does, or what went wrong; then, for the picture, how it is drawn now
+ 	const PortSetting* option = onPages() ? nullptr : optionAt(sSelected);
+ 	const char* note = sNote[0] ? sNote : option ? option->hint : "";
+@@ -337,4 +343,5 @@ void SettingsMenuDraw(const JDrama::TRect& screen)
+ 	}
+ 	text(onPages() ? "@ Open     Hold + Preview     # Back" : "@ Change     Hold + Preview     # Back", width / 2,
+ 	     height - 36.0f, 15.0f, kWhite, CENTRE, alpha);
++	GXPC_MenuPieceEnd();
+ }
+diff --git a/tools/check_layouts.py b/tools/check_layouts.py
+new file mode 100644
+index 0000000..62f1a98
+--- /dev/null
++++ b/tools/check_layouts.py
+@@ -0,0 +1,81 @@
++"""Check the reviewed layout names against source consumers and the owner's GMSE01 disc."""
++import argparse
++from pathlib import Path
++import re
++import struct
++import sys
++
++from extract_icon import Disc, be32, yaz0
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def archive_layouts(disc):
++    boot = disc.read(0, 0x440)
++    if boot[:6] != b'GMSE01':
++        raise ValueError('expected GMSE01')
++    fst = disc.read(be32(boot, 0x424), be32(boot, 0x428))
++    count = be32(fst, 8)
++    names = set()
++    for i in range(1, count):
++        kind, off, length = struct.unpack_from('>III', fst, 12*i)
++        if kind >> 24 or length < 16:
++            continue
++        start = count*12 + kind
++        name = fst[start:fst.index(0,start)].decode('latin1').lower()
++        if name.endswith('.blo'):
++            names.add(name)
++        head = disc.read(off, 16)
++        if head[:4] not in (b'RARC', b'Yaz0'):
++            continue
++        # Only decompress the directory, not the assets after it.
++        data = disc.read(off, length)
++        header = yaz0(data, 32)
++        if header[:4] != b'RARC':
++            continue
++        directory = yaz0(data, 32 + be32(header, 12))
++        entries, strings = 32 + be32(directory, 44), 32 + be32(directory, 52)
++        for j in range(be32(directory, 40)):
++            start = strings + struct.unpack_from('>H', directory, entries + 20*j + 6)[0]
++            name = directory[start:directory.index(0,start)].decode('latin1').lower()
++            if name.endswith('.blo'):
++                names.add(name)
++    return names
++
++
++def source_layouts():
++    names = set()
++    for folder in ('decomp/src', 'decomp-patches', 'src', 'ext', 'platform'):
++        for path in (ROOT/folder).rglob('*'):
++            if path.suffix in ('.c', '.cpp', '.h', '.hpp', '.patch'):
++                names.update(re.findall(r'([\w-]+\.blo)\b', path.read_text(errors='replace')))
++    # Native menus have no BLO file. Include each menu draw owner and saved
++    # settings page so a new one cannot inherit a class by accident.
++    for path in (ROOT/'src').glob('*.cpp'):
++        names.update(re.findall(r'\bvoid\s+(\w+MenuDraw|PauseTrackerDraw|RadarDraw|drawFullMap)\(',
++                                path.read_text(errors='replace')))
++    header = (ROOT/'src/port_include/port_settings.h').read_text()
++    names.update(re.findall(r'^\s*(PORT_SETTINGS_PAGE_(?!COUNT)\w+),?$', header, re.M))
++    return names
++
++
++if __name__ == '__main__':
++    parser = argparse.ArgumentParser(__doc__)
++    parser.add_argument('--disc', type=Path)
++    args = parser.parse_args()
++    names = source_layouts()
++    if args.disc:
++        names |= archive_layouts(Disc(args.disc))
++    valid_classes = {'gameplay HUD', 'menu', 'content', 'world-attached', 'full-screen', 'split-screen'}
++    covered = set()
++    for line in (ROOT / 'docs/SCREEN-LAYOUTS.md').read_text().splitlines():
++        if line.startswith('| `'):
++            _, resource, kind, rule, _ = line.split('|')
++            name = resource.strip(' `')
++            if kind.strip() not in valid_classes or not rule.strip() or name in covered:
++                sys.exit(f'Invalid or duplicate screen class: {line}')
++            covered.add(name)
++    missing = sorted(names - covered)
++    if missing:
++        sys.exit('Unclassified layout(s): ' + ', '.join(missing))
++    print(f'{len(names)} layouts covered')
+diff --git a/tools/extract_icon.py b/tools/extract_icon.py
+index 806a073..0a2a66d 100755
+--- a/tools/extract_icon.py
++++ b/tools/extract_icon.py
+@@ -56,10 +56,12 @@ def disc_file(disc, path):
+     return disc.read(be32(fst, i * 12 + 4), be32(fst, i * 12 + 8))
+ 
+ 
+-def yaz0(src):
++def yaz0(src, limit=None):
+     if src[:4] != b"Yaz0":
+-        return src
++        return src[:limit]
+     size, out, s = be32(src, 4), bytearray(), 16
++    if limit is not None:
++        size = min(size, limit)
+     while len(out) < size:
+         code = src[s]
+         s += 1
