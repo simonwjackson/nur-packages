@@ -1,0 +1,2 @@
+bad-heading-shortcode.md:3: emoji shortcode :rocket: in a heading
+exit 1

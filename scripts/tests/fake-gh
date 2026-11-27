@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stands in for gh in scripts/tests/run.sh. Answers only
+#   gh pr view NUMBER -R OWNER/REPO --json state|updatedAt --jq ...
+# from gh-states.tsv (owner/repo, number, state, updatedAt).
+set -euo pipefail
+[ "$1 $2" = "pr view" ] || { echo "fake-gh: unexpected: $*" >&2; exit 2; }
+number="$3" repo="$5" field="$7"
+row="$(awk -F'\t' -v r="$repo" -v n="$number" '$1 == r && $2 == n' "$(dirname "$0")/gh-states.tsv")"
+[ -n "$row" ] || { echo "fake-gh: no pull request $repo#$number" >&2; exit 1; }
+case "$field" in
+  state) cut -f3 <<<"$row" ;;
+  updatedAt) cut -f4 <<<"$row" ;;
+  *) echo "fake-gh: unexpected field $field" >&2; exit 2 ;;
+esac

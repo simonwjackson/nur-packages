@@ -1,0 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Test <test@example.invalid>
+Subject: [PATCH] Fix the second thing
+
+A test patch.
+
+Forwarded: https://github.com/up/plain/pull/6
+Reason: temporary
+---
+ a | 1 +
+
+diff --git a/a b/a

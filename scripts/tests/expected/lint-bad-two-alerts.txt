@@ -1,0 +1,2 @@
+bad-two-alerts.md:6: 2 alerts (lines 3, 6); keep one at most
+exit 1

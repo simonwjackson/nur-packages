@@ -1,0 +1,2 @@
+README.md:26: generated block is out of date; run scripts/update-readme. Here: "## Kept". Fresh: "## Carried for good"
+exit 1

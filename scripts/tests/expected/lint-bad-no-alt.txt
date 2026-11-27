@@ -1,0 +1,4 @@
+bad-no-alt.md:3: image without alt text: x.png
+bad-no-alt.md:5: image without alt text: y.png
+bad-no-alt.md:7: image without alt text: z.png
+exit 1

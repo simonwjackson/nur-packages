@@ -1,0 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Test <test@example.invalid>
+Subject: [PATCH] Second open change
+
+A test patch.
+
+Forwarded: https://github.com/up/mixed/pull/3
+---
+ a | 1 +
+
+diff --git a/a b/a

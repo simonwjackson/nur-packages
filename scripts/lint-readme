@@ -1,0 +1,488 @@
+#!/usr/bin/env -S nix --extra-experimental-features "nix-command flakes" shell nixpkgs#rust-script nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc nixpkgs#gh nixpkgs#git --command rust-script
+//! lint-readme [--offline] [README]
+//!
+//! Checks README (default: README.md at the top of the current repository) and
+//! prints one line per problem: README:LINE: message. It fails on
+//! - an emoji or an emoji :shortcode: in a heading;
+//! - a badge (an image from shields.io, badgen.net and similar, or a
+//!   .../badge.svg);
+//! - more than one alert (> [!NOTE] and the like);
+//! - an image without alt text;
+//! - a checked-on date ("Checked YYYY-MM-DD") older than the newest update
+//!   of a pull request named by a Forwarded: field in pkgs/*/*.patch;
+//! - a generated block that differs from fresh scripts/update-readme output
+//!   (run with the README's own checked-on date).
+//!
+//! --offline skips the last two, which need GitHub and nix; `nix flake check`
+//! runs that way. gh is nixpkgs#gh, signed in on this machine (GH names
+//! another program); UPDATE_README names another generator.
+//!
+//! Exit status: 0 when the README passes, 1 when it does not or a step
+//! fails, 2 on a usage error.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+const USAGE: &str = "usage: lint-readme [--offline] [README]";
+
+enum Failure {
+    Usage(String),
+    Stop(String),
+}
+
+type Result<T> = std::result::Result<T, Failure>;
+
+fn stop<T>(message: impl Into<String>) -> Result<T> {
+    Err(Failure::Stop(message.into()))
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(Failure::Usage(message)) => {
+            eprintln!("lint-readme: {message}\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(Failure::Stop(message)) => {
+            eprintln!("lint-readme: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+struct Args {
+    offline: bool,
+    readme: Option<PathBuf>,
+}
+
+fn parse_args() -> Result<Option<Args>> {
+    let mut args = Args { offline: false, readme: None };
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--offline" => args.offline = true,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(None);
+            }
+            flag if flag.starts_with('-') => return Err(Failure::Usage(format!("unknown option {flag}"))),
+            path if args.readme.is_none() => args.readme = Some(PathBuf::from(path)),
+            extra => return Err(Failure::Usage(format!("one README only, not also {extra}"))),
+        }
+    }
+    Ok(Some(args))
+}
+
+/// Returns whether the README passed.
+fn run() -> Result<bool> {
+    let Some(args) = parse_args()? else { return Ok(true) };
+    let path = match args.readme {
+        Some(path) => path,
+        None => repo_root()?.join("README.md"),
+    };
+    let text = fs::read_to_string(&path).or_else(|e| stop(format!("cannot read {}: {e}", path.display())))?;
+    let doc = Doc::new(&text);
+
+    let mut problems = Vec::new();
+    problems.extend(heading_emoji(&doc));
+    problems.extend(images(&doc));
+    problems.extend(alerts(&doc));
+    if args.offline {
+        eprintln!("lint-readme: offline, so the checked-on date and the generated block were not checked");
+    } else {
+        let root = path.canonicalize().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+        let date = checked_on(&doc);
+        match &date {
+            None => problems.push(Problem { line: 0, message: "no checked-on date (\"Checked YYYY-MM-DD\")".into() }),
+            Some((line, date)) => {
+                problems.extend(stale_date(&root, *line, date)?);
+            }
+        }
+        if let Some((_, date)) = &date {
+            problems.extend(generated_block(&root, &text, date)?);
+        }
+    }
+
+    let name = path.display();
+    for problem in &problems {
+        println!("{name}:{}: {}", problem.line, problem.message);
+    }
+    Ok(problems.is_empty())
+}
+
+struct Problem {
+    /// 1-based; 0 for the whole file.
+    line: usize,
+    message: String,
+}
+
+/// The README with fenced code blocks blanked out, so nothing in a code
+/// sample counts. Line numbers stay the same.
+struct Doc {
+    lines: Vec<String>,
+}
+
+impl Doc {
+    fn new(text: &str) -> Doc {
+        let mut fence: Option<String> = None;
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let marker: String = trimmed.chars().take_while(|c| *c == '`' || *c == '~').collect();
+            let opens = marker.len() >= 3 && marker.chars().all(|c| c == marker.chars().next().unwrap_or('`'));
+            match &fence {
+                Some(open) => {
+                    if opens && marker.starts_with(open.as_str()) && trimmed[marker.len()..].trim().is_empty() {
+                        fence = None;
+                    }
+                    lines.push(String::new());
+                }
+                None if opens => {
+                    fence = Some(marker);
+                    lines.push(String::new());
+                }
+                None => lines.push(line.to_string()),
+            }
+        }
+        Doc { lines }
+    }
+
+    /// The text with lines joined, and the line number of a byte offset.
+    fn joined(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    fn line_of(&self, joined: &str, offset: usize) -> usize {
+        joined[..offset].matches('\n').count() + 1
+    }
+}
+
+fn heading_emoji(doc: &Doc) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for (i, line) in doc.lines.iter().enumerate() {
+        let Some(text) = heading_text(line) else { continue };
+        if let Some(c) = text.chars().find(|c| is_emoji(*c)) {
+            problems.push(Problem { line: i + 1, message: format!("emoji {c:?} in a heading") });
+        } else if let Some(code) = shortcode(&text) {
+            problems.push(Problem { line: i + 1, message: format!("emoji shortcode {code} in a heading") });
+        }
+    }
+    problems
+}
+
+/// The text of a Markdown heading (`## Text`) or an HTML one (`<h2>Text</h2>`).
+fn heading_text(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() <= 3 {
+        let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&hashes) && trimmed[hashes..].chars().next().is_none_or(char::is_whitespace) {
+            return Some(trimmed[hashes..].to_string());
+        }
+    }
+    let lower = line.to_ascii_lowercase();
+    for level in 1..=6 {
+        if let Some(start) = lower.find(&format!("<h{level}")) {
+            return Some(line[start..].to_string());
+        }
+    }
+    None
+}
+
+fn is_emoji(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF   // pictographs, emoticons, transport, flags, symbols
+        | 0x2600..=0x27BF   // miscellaneous symbols and dingbats
+        | 0x2B00..=0x2BFF   // arrows and stars such as ⭐
+        | 0x231A..=0x231B | 0x23E9..=0x23FA
+        | 0x3030 | 0x303D | 0x3297 | 0x3299
+        | 0xFE0F            // emoji presentation selector
+    )
+}
+
+/// A GitHub emoji shortcode such as :rocket:.
+fn shortcode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    for (start, _) in text.match_indices(':') {
+        if start > 0 && !bytes[start - 1].is_ascii_whitespace() && bytes[start - 1] != b'>' {
+            continue;
+        }
+        let rest = &text[start + 1..];
+        let len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-')).count();
+        if len > 0 && rest[len..].starts_with(':') && rest[..len].bytes().any(|b| b.is_ascii_alphabetic()) {
+            return Some(format!(":{}:", &rest[..len]));
+        }
+    }
+    None
+}
+
+struct Image {
+    line: usize,
+    alt: Option<String>,
+    src: String,
+}
+
+/// Every image: Markdown ![alt](src) and HTML <img>.
+fn find_images(doc: &Doc) -> Vec<Image> {
+    let text = doc.joined();
+    let mut images = Vec::new();
+    for (start, _) in text.match_indices("![") {
+        let rest = &text[start + 2..];
+        let Some(close) = rest.find(']') else { continue };
+        let alt = rest[..close].to_string();
+        let after = &rest[close + 1..];
+        let src = after
+            .strip_prefix('(')
+            .map(|s| s.split([')', ' ']).next().unwrap_or_default().to_string())
+            .unwrap_or_default();
+        images.push(Image { line: doc.line_of(&text, start), alt: Some(alt), src });
+    }
+    let lower = text.to_ascii_lowercase();
+    for (start, _) in lower.match_indices("<img") {
+        let tag_end = lower[start..].find('>').map_or(text.len(), |e| start + e);
+        let tag = &text[start..tag_end];
+        images.push(Image { line: doc.line_of(&text, start), alt: attribute(tag, "alt"), src: attribute(tag, "src").unwrap_or_default() });
+    }
+    images.sort_by_key(|i| i.line);
+    images
+}
+
+/// The value of an HTML attribute in a tag, quoted or not.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(name) {
+        let at = from + found;
+        from = at + name.len();
+        let before_ok = at > 0 && lower.as_bytes()[at - 1].is_ascii_whitespace();
+        let rest = lower[from..].trim_start();
+        if !before_ok || !rest.starts_with('=') {
+            continue;
+        }
+        let value_start = tag.len() - rest.len() + 1;
+        let value = tag[value_start..].trim_start();
+        return Some(match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or_default().to_string(),
+            _ => value.split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or_default().to_string(),
+        });
+    }
+    None
+}
+
+const BADGE_HOSTS: &[&str] = &[
+    "shields.io",
+    "badgen.net",
+    "badge.fury.io",
+    "forthebadge.com",
+    "badges.gitter.im",
+    "codecov.io",
+    "coveralls.io",
+    "circleci.com",
+    "travis-ci.",
+    "app.netlify.com",
+    "readthedocs.org",
+    "/badge.svg",
+    "/badges/",
+    "/badge/",
+];
+
+fn images(doc: &Doc) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    for image in find_images(doc) {
+        if image.alt.as_deref().is_none_or(|a| a.trim().is_empty()) {
+            problems.push(Problem { line: image.line, message: format!("image without alt text: {}", image.src) });
+        }
+        let src = image.src.to_ascii_lowercase();
+        if let Some(host) = BADGE_HOSTS.iter().find(|h| src.contains(*h)) {
+            problems.push(Problem { line: image.line, message: format!("badge ({host}): {}", image.src) });
+        }
+    }
+    problems
+}
+
+fn alerts(doc: &Doc) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for (i, line) in doc.lines.iter().enumerate() {
+        let Some(rest) = line.trim_start().strip_prefix('>') else { continue };
+        let rest = rest.trim_start().to_ascii_uppercase();
+        if ["[!NOTE]", "[!TIP]", "[!IMPORTANT]", "[!WARNING]", "[!CAUTION]"].iter().any(|a| rest.starts_with(a)) {
+            found.push(i + 1);
+        }
+    }
+    if found.len() <= 1 {
+        return Vec::new();
+    }
+    let lines: Vec<String> = found.iter().map(usize::to_string).collect();
+    vec![Problem { line: found[1], message: format!("{} alerts (lines {}); keep one at most", found.len(), lines.join(", ")) }]
+}
+
+/// The first "Checked YYYY-MM-DD", any case, and its line.
+fn checked_on(doc: &Doc) -> Option<(usize, String)> {
+    for (i, line) in doc.lines.iter().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        for (at, _) in lower.match_indices("checked ") {
+            let date = line.get(at + 8..at + 18).unwrap_or_default();
+            if is_date(date) {
+                return Some((i + 1, date.to_string()));
+            }
+        }
+    }
+    None
+}
+
+fn stale_date(root: &Path, line: usize, date: &str) -> Result<Vec<Problem>> {
+    let mut newest: Option<(String, String)> = None;
+    for url in forwarded_prs(root)? {
+        let Some((owner_repo, number)) = parse_pr(&url) else { continue };
+        let out = capture(gh().args(["pr", "view", &number, "-R", &owner_repo, "--json", "updatedAt", "--jq", ".updatedAt"]))?;
+        let updated = out.trim().to_string();
+        if newest.as_ref().is_none_or(|(n, _)| updated > *n) {
+            newest = Some((updated, url));
+        }
+    }
+    let Some((updated, url)) = newest else { return Ok(Vec::new()) };
+    // updatedAt is UTC (2026-11-27T16:51:28Z); the checked-on date is a UTC day.
+    if updated.get(..10).unwrap_or_default() > date {
+        return Ok(vec![Problem { line, message: format!("checked on {date}, but {url} changed at {updated}; run scripts/update-readme") }]);
+    }
+    Ok(Vec::new())
+}
+
+/// Every Forwarded: URL in pkgs/*/*.patch.
+fn forwarded_prs(root: &Path) -> Result<Vec<String>> {
+    let mut urls = Vec::new();
+    let Ok(packages) = fs::read_dir(root.join("pkgs")) else { return Ok(urls) };
+    let mut dirs: Vec<PathBuf> = packages.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    for dir in dirs {
+        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+            .or_else(|e| stop(format!("cannot list {}: {e}", dir.display())))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "patch"))
+            .collect();
+        files.sort();
+        for file in files {
+            let text = fs::read_to_string(&file).or_else(|e| stop(format!("cannot read {}: {e}", file.display())))?;
+            let header = text.split("\n---\n").next().unwrap_or_default();
+            if let Some(url) = header.lines().find_map(|l| l.strip_prefix("Forwarded:")) {
+                urls.push(url.trim().to_string());
+            }
+        }
+    }
+    urls.dedup();
+    Ok(urls)
+}
+
+fn parse_pr(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let parts: Vec<&str> = rest.split(['/', '#', '?']).collect();
+    match parts.as_slice() {
+        [owner, repo, "pull", number, ..] if number.bytes().all(|b| b.is_ascii_digit()) => {
+            Some((format!("{owner}/{repo}"), number.to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn generated_block(root: &Path, text: &str, date: &str) -> Result<Vec<Problem>> {
+    let generator = match std::env::var_os("UPDATE_README") {
+        Some(program) => PathBuf::from(program),
+        None => root.join("scripts/update-readme"),
+    };
+    // The generator works on the repository of its working directory.
+    let fresh = capture(
+        Command::new(&generator)
+            .args(["--stdout", "--date", date])
+            .current_dir(root),
+    )?;
+    if fresh == text {
+        return Ok(Vec::new());
+    }
+    let mut old = text.lines();
+    let mut new = fresh.lines();
+    let mut line = 1;
+    loop {
+        match (old.next(), new.next()) {
+            (Some(a), Some(b)) if a == b => line += 1,
+            (a, b) => {
+                let message = format!(
+                    "generated block is out of date; run scripts/update-readme. Here: {:?}. Fresh: {:?}",
+                    a.unwrap_or("(end of file)"),
+                    b.unwrap_or("(end of file)")
+                );
+                return Ok(vec![Problem { line, message }]);
+            }
+        }
+    }
+}
+
+/// The repository of the working directory, else the one this script is in.
+fn repo_root() -> Result<PathBuf> {
+    let here = std::env::current_dir().or_else(|e| stop(format!("no working directory: {e}")))?;
+    if let Some(top) = git_toplevel(&here) {
+        return Ok(top);
+    }
+    // Run from outside a repository: use the one this script is in.
+    // rust-script sets RUST_SCRIPT_PATH.
+    let script_dir = std::env::var_os("RUST_SCRIPT_PATH").and_then(|p| PathBuf::from(p).parent().map(Path::to_path_buf));
+    match script_dir.and_then(|dir| git_toplevel(&dir)) {
+        Some(top) => Ok(top),
+        None => stop("not in a git repository; run this from the collection's checkout"),
+    }
+}
+
+fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--show-toplevel"]).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+fn gh() -> Command {
+    Command::new(std::env::var_os("GH").unwrap_or_else(|| "gh".into()))
+}
+
+/// Runs a command and returns its stdout. Its stderr goes to ours.
+fn capture(cmd: &mut Command) -> Result<String> {
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let out = cmd
+        .stderr(Stdio::inherit())
+        .output()
+        .or_else(|e| stop(format!("cannot run {program}: {e}")))?;
+    if !out.status.success() {
+        return stop(format!("{program} failed ({})", out.status));
+    }
+    String::from_utf8(out.stdout).or_else(|_| stop(format!("{program} printed text that is not UTF-8")))
+}
+
+fn is_date(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_blocks_do_not_count() {
+        let doc = Doc::new("# Fine\n```md\n# 🚀 not a heading\n![](x.png)\n```\n");
+        assert!(heading_emoji(&doc).is_empty());
+        assert!(images(&doc).is_empty());
+    }
+
+    #[test]
+    fn headings() {
+        assert_eq!(heading_text("## Hi").as_deref(), Some(" Hi"));
+        assert_eq!(heading_text("#hashtag"), None);
+        assert!(heading_text("<h2 align=center>x</h2>").is_some());
+        assert_eq!(shortcode(" Ship it :rocket:").as_deref(), Some(":rocket:"));
+        assert_eq!(shortcode(" At 12:30:00"), None);
+    }
+
+    #[test]
+    fn img_alt() {
+        assert_eq!(attribute("<img alt=\"A b\" src=x>", "alt").as_deref(), Some("A b"));
+        assert_eq!(attribute("<img src=x>", "alt"), None);
+        assert_eq!(attribute("<img data-alt=\"q\" src=x>", "alt"), None);
+    }
+}

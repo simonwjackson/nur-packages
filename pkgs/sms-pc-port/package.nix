@@ -148,14 +148,20 @@ stdenv.mkDerivation {
 
   passthru = {
     inherit upstream vulkanDeps runtimeDependencies;
+    # The card picture in the top-level README. Read by scripts/update-readme;
+    # see MAINTAINING.md.
+    readme = {
+      image = "https://github.com/user-attachments/assets/a182ba80-b8ec-4563-a531-9ec95ab55336";
+      alt = "Delfino Plaza filling a 32:9 window";
+    };
   };
 
   meta = {
-    description = "Native PC port of Super Mario Sunshine (GMSE01), with patches waiting on upstream PRs";
+    description = "Native PC port of Super Mario Sunshine, patched to fill any window and start in your latest save";
     longDescription = ''
       Builds the game engine only. It contains no game data: at run time it
       reads the models, textures, levels, music and movies from a disc image
-      that you supply.
+      of the US release (GMSE01) that you supply.
     '';
     homepage = "https://github.com/chasem-dev/sms-pc-port";
     # The licenses upstream declares: MIT for sms-pc-port and its mod SDK
