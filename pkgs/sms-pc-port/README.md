@@ -1,62 +1,60 @@
 # sms-pc-port
 
-The native PC port of Super Mario Sunshine (GMSE01) from
-[chasem-dev/sms-pc-port](https://github.com/chasem-dev/sms-pc-port), with
-patches that wait on upstream pull requests.
+Super Mario Sunshine running natively, from [chasem-dev/sms-pc-port](https://github.com/chasem-dev/sms-pc-port), with three changes I've sent upstream and use while they wait.
 
-- **Upstream commit:** [`62c83558`](https://github.com/chasem-dev/sms-pc-port/commit/62c83558b22fe6d131e34c421ee8961838a424ed),
-  `main` on 2026-11-22, pinned in [`upstream.nix`](upstream.nix).
-- **Build:** [`package.nix`](package.nix) follows upstream's `build.sh` for
-  Linux: 64-bit, the Vulkan and OpenGL renderers, no standalone copy.
-- **Game data:** none. The build contains only the engine. Run it with a
-  disc image of your own copy of the game:
-  `sms /path/to/your/disc.iso`. `sms --help` lists the options.
-- **License:** upstream's, MIT for the port and its mod SDK, and CC0-1.0 for
-  the sms-english decompilation it builds from.
+| Upstream today | With these patches |
+|:---:|:---:|
+| <img width="400" alt="Delfino Plaza at 32:9 with black bars filling half the window" src="https://github.com/user-attachments/assets/6189bd64-d9d5-42db-8b67-c77839e4453f"> | <img width="400" alt="Delfino Plaza filling the same 32:9 window" src="https://github.com/user-attachments/assets/a182ba80-b8ec-4563-a531-9ec95ab55336"> |
 
-## Patches
+<sub>Delfino Plaza in a 5120×1440 window, same frame.</sub>
 
-Applied in the order of [`series`](series). Each patch is the whole diff of
-one upstream PR, squashed into one commit that keeps the PR's author.
+```sh
+nix run github:simonwjackson/nur-packages#sms-pc-port -- /path/to/your/disc.iso
+```
 
-| Patch | Upstream PR | State | Reason |
-|---|---|---|---|
-| [`startup-flags-fps-counter.patch`](startup-flags-fps-counter.patch) | [#418 Add one-launch settings flags and a standalone FPS counter](https://github.com/chasem-dev/sms-pc-port/pull/418) | Open | temporary |
-| [`start-in-latest-save.patch`](start-in-latest-save.patch) | [#420 Add an opt-in Start in latest save setting](https://github.com/chasem-dev/sms-pc-port/pull/420) | Open | temporary |
-| [`window-screen-format.patch`](window-screen-format.patch) | [#419 Fit the window and dock the HUD and menu chrome](https://github.com/chasem-dev/sms-pc-port/pull/419) | Open | temporary |
+Bring your own disc: the build is the engine only. `sms --help` lists every option.
 
-State checked on 2026-11-27. The PR heads the patches were made from:
-#418 `68ee749`, #420 `178e677`, #419 `95d8c40`. The three PRs touch some of
-the same files; applied in this order, the combined tree is the same as a Git
-merge of the three PR heads.
+## What the patches add
 
-What each patch adds, all off by default:
+Everything is off by default. With nothing turned on, the game looks and plays exactly like upstream.
 
-- `startup-flags-fps-counter`: `--name=value` flags that override one setting
-  for one launch (`sms --help` lists them), and Display → FPS Counter
-  (`--fps_counter=on`).
-- `start-in-latest-save`: Pause → Settings → Gameplay → Start in latest save,
-  which loads the newest valid save at launch.
-- `window-screen-format`: the Window screen format, which fills tall and
-  ultrawide windows, and the Screen edges HUD position.
+### Fill any window · [#419](https://github.com/chasem-dev/sms-pc-port/pull/419)
 
-## CI
+<img align="right" width="180" alt="Portrait window with counters at the top, the radar under health and FLUDD at the bottom right" src="https://github.com/user-attachments/assets/d4bf19f3-2945-4f78-93e7-ffa4edcf2253">
 
-`scripts/push-ci` pushes upstream plus this series to the `ci/combined`
-branch of [simonwjackson/sms-pc-port](https://github.com/simonwjackson/sms-pc-port/tree/ci/combined).
-That branch runs no upstream CI yet. Upstream's workflows trigger on a push
-only to `main`, and on that fork GitHub has registered none of its workflows
-(0 on 2026-11-27, with Actions enabled), so `workflow_dispatch` cannot start
-them either. Until they register, the test of the combined tree is the Nix
-build of this package and a run of the built engine.
+**Settings → Display → Screen Format → Window** fills tall and ultrawide windows with more of the world, and refits as you resize. **HUD Position → Screen edges** moves the counters, radar and FLUDD gauge to the corners of whatever shape you're playing in.
 
-## Exit rule
+<br clear="right">
 
-- When a PR merges, delete its patch and its line in `series` in one commit,
-  and put `Applied-Upstream: commit:<sha>` in that commit's message.
-  `scripts/check-merged` finds merged PRs.
-- When upstream closes a PR without merging it, drop the patch, or keep it
-  with `Forwarded: not-needed` and `Reason: incompatible` and a link to the
-  decision.
-- When `series` is empty, the package builds upstream as it is. Delete
-  `pkgs/sms-pc-port/` when the package is no longer worth keeping here.
+### Start where you left off · [#420](https://github.com/chasem-dev/sms-pc-port/pull/420)
+
+**Settings → Gameplay → Start in latest save** skips the title and file screens and loads your newest save. It only reads the memory card; it never writes to it.
+
+### One-launch flags and an FPS counter · [#418](https://github.com/chasem-dev/sms-pc-port/pull/418)
+
+Any setting can be overridden for a single run, without touching your saved settings:
+
+```sh
+sms --widescreen=window --fps_counter=on /path/to/your/disc.iso
+```
+
+## Status
+
+| Patch | Pull request | State |
+|---|---|---|
+| [`startup-flags-fps-counter`](startup-flags-fps-counter.patch) | [#418](https://github.com/chasem-dev/sms-pc-port/pull/418) | Open |
+| [`start-in-latest-save`](start-in-latest-save.patch) | [#420](https://github.com/chasem-dev/sms-pc-port/pull/420) | Open |
+| [`window-screen-format`](window-screen-format.patch) | [#419](https://github.com/chasem-dev/sms-pc-port/pull/419) | Open |
+
+<sub>Checked 2026-11-27. Applied in [`series`](series) order onto upstream [`62c83558`](https://github.com/chasem-dev/sms-pc-port/commit/62c83558b22fe6d131e34c421ee8961838a424ed); the result matches merging the three PR heads (`68ee749`, `178e677`, `95d8c40`). Each patch leaves when its PR merges.</sub>
+
+<details>
+<summary>Build notes</summary>
+
+<br>
+
+- [`package.nix`](package.nix) follows upstream's Linux `build.sh`: 64-bit, Vulkan and OpenGL, no standalone copy.
+- Licenses are upstream's: MIT for the port and its mod SDK, CC0-1.0 for the decompilation it builds from.
+- `scripts/push-ci` pushes the combined tree to [`ci/combined`](https://github.com/simonwjackson/sms-pc-port/tree/ci/combined) on my fork, but no upstream CI runs there yet: upstream's workflows only trigger on `main`, and GitHub hasn't registered them on the fork. Until then, the combined tree is tested by this package's build and a run of the engine.
+
+</details>
