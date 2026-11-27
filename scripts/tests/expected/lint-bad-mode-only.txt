@@ -1,0 +1,2 @@
+bad-mode-only.md:3: #gh-*-mode-only is deprecated; switch light and dark with <picture>: logo-dark.svg#gh-dark-mode-only
+exit 1

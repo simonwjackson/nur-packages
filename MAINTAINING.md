@@ -28,7 +28,8 @@ pkgs/<package>/
   *.patch            one patch per upstream PR, named after the change
 scripts/             maintenance scripts; each runs directly (Nix shebang)
 scripts/tests/       fixtures and expected output for update-readme and lint-readme
-.github/assets/      the README's package icon, light and dark
+.github/assets/      the README's package icon and summary card, light and dark
+.github/workflows/   check.yml: nix flake check on every push
 ```
 
 ## A patch
@@ -63,14 +64,17 @@ To move to a newer upstream: change `rev` and `hash` in `upstream.nix`, run `exp
 
 ## The README
 
-`scripts/update-readme` writes everything between the two marker comments in README.md: the progress line and the package cards. Run it after any change to a package, a patch or a PR, then commit README.md with that change. The rest of the README is written by hand.
+`scripts/update-readme` writes the README's two generated blocks, between the `AUTOGEN:HERO` and `AUTOGEN:PACKAGES` marker comments, and the summary card's SVGs. Run it after any change to a package, a patch or a PR, then commit README.md and `.github/assets/summary-*.svg` with that change. The rest of the README is written by hand.
 
 It reads:
 
-- each package's `version`, `meta.description` (the card's one line) and `meta.platforms`, from the flake's first system;
+- each package's `version`, `meta.description` (the row's one line) and `meta.platforms`, from the flake's first system;
 - each patch named in `series`, for its `Forwarded:` and `Reason:`;
 - the state of each `Forwarded:` PR, from GitHub with `gh`;
-- git history, for commits that delete a `pkgs/*/*.patch` and carry `Applied-Upstream:`.
+- git history, for commits that delete a `pkgs/*/*.patch` and carry `Applied-Upstream:`;
+- origin's URL, `LICENSE` and `.github/workflows/check.yml`, for the badges.
+
+The hero is a summary card, `.github/assets/summary-light.svg` and `summary-dark.svg`, switched with `<picture>`: the package count, mine against patched, the platforms, one mark per change sent upstream (filled: merged, outlined: waiting, crossed: closed) and the upstream counts. Its text uses GitHub's own system font stack. Under it is one row of shields.io badges in one style: the flake check (when the workflow exists), the last commit and the license. Each is a live query about this repository.
 
 A package lands in one group:
 
@@ -81,9 +85,9 @@ A package lands in one group:
 | On their way upstream | at least one patch has `Reason: temporary` |
 | Merged upstream | no patches left, and at least one merged; the merged-patch history lists here too |
 
-Empty groups are left out. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its card links to.
+Empty groups are left out. Each row is a small picture and the name, the package's one line, then its metadata as inline-code pills (kind, version, patches, PRs, platforms), which wrap between pills on a phone. A group with more than five rows (`FOLD_ABOVE` in the script) folds them into a `<details>` whose summary names its packages. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its row links to.
 
-A package can set its card with one optional attribute in `package.nix`:
+A package can set its row with one optional attribute in `package.nix`:
 
 ```nix
 passthru.readme = {
@@ -95,6 +99,6 @@ passthru.readme = {
 
 `kind` is needed only for one of my packages that carries patches, such as a local build fix, or that should stay in My packages after a patch merged.
 
-Without `image`, the card shows the package icon from `.github/assets`.
+Without `image`, the row shows the package icon from `.github/assets`.
 
-`scripts/lint-readme` fails on an emoji in a heading, badges in more than one style, more than one alert, an image without alt text, a checked-on date older than the latest update of any `Forwarded:` PR, and a generated block that differs from fresh `update-readme` output. `nix flake check` runs the first four (`--offline`); run the full lint before you push.
+`scripts/lint-readme` fails on an emoji in a heading, badges in more than one style, more than one alert, an image without alt text, `#gh-dark-mode-only` or `#gh-light-mode-only` (use `<picture>`), a checked-on date older than the latest update of any `Forwarded:` PR, and a generated block or summary card that differs from fresh `update-readme` output. `nix flake check` runs the offline rules; `.github/workflows/check.yml` runs `nix flake check` on every push. Run the full lint before you push.

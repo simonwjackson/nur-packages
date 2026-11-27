@@ -1,0 +1,4 @@
+# A stand-in, so update-readme draws the flake check badge in the tests.
+name: flake check
+on: push
+jobs: {}

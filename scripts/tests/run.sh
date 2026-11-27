@@ -51,7 +51,7 @@ make_shelf() {
   local repo="$1"
   cp -r "$here/shelf" "$repo"
   cd "$repo"
-  git init --quiet
+  git init --quiet --initial-branch=main
   git remote add origin https://github.com/example/collection.git
   mv pkgs/mixed "$work/mixed"
   commit 2025-11-01 "Add the packages"
@@ -85,8 +85,10 @@ main() {
   make_shelf "$work/shelf"
   make_empty "$work/empty"
 
-  check shelf.md bash -c 'cd "$1" && "$2" --stdout --date 2026-01-02' _ "$work/shelf" "$gen"
-  check empty.md bash -c 'cd "$1" && "$2" --stdout --date 2026-01-02' _ "$work/empty" "$gen"
+  # The README, then the summary card's two SVGs.
+  local show='cd "$1" && "$2" --date 2026-01-02 2>/dev/null && cat README.md .github/assets/summary-light.svg .github/assets/summary-dark.svg'
+  check shelf.md bash -c "$show" _ "$work/shelf" "$gen"
+  check empty.md bash -c "$show" _ "$work/empty" "$gen"
   check usage.txt "$gen" --bogus
 
   for file in "$here"/lint/*.md; do

@@ -8,6 +8,8 @@
 //!   does a badge from another service, such as GitHub's .../badge.svg);
 //! - more than one alert (> [!NOTE] and the like);
 //! - an image without alt text;
+//! - an image that picks light or dark with #gh-dark-mode-only or
+//!   #gh-light-mode-only, which GitHub has deprecated (use <picture>);
 //! - a checked-on date ("Checked YYYY-MM-DD") older than the newest update
 //!   of a pull request named by a Forwarded: field in pkgs/*/*.patch;
 //! - a generated block that differs from fresh scripts/update-readme output
@@ -292,6 +294,12 @@ fn images(doc: &Doc) -> Vec<Problem> {
     for image in find_images(doc) {
         if image.alt.as_deref().is_none_or(|a| a.trim().is_empty()) {
             problems.push(Problem { line: image.line, message: format!("image without alt text: {}", image.src) });
+        }
+        if image.src.contains("#gh-dark-mode-only") || image.src.contains("#gh-light-mode-only") {
+            problems.push(Problem {
+                line: image.line,
+                message: format!("#gh-*-mode-only is deprecated; switch light and dark with <picture>: {}", image.src),
+            });
         }
     }
     problems
