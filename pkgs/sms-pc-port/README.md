@@ -40,6 +40,16 @@ What each patch adds, all off by default:
 - `window-screen-format`: the Window screen format, which fills tall and
   ultrawide windows, and the Screen edges HUD position.
 
+## CI
+
+`scripts/push-ci` pushes upstream plus this series to the `ci/combined`
+branch of [simonwjackson/sms-pc-port](https://github.com/simonwjackson/sms-pc-port/tree/ci/combined).
+That branch runs no upstream CI yet. Upstream's workflows trigger on a push
+only to `main`, and on that fork GitHub has registered none of its workflows
+(0 on 2026-11-27, with Actions enabled), so `workflow_dispatch` cannot start
+them either. Until they register, the test of the combined tree is the Nix
+build of this package and a run of the built engine.
+
 ## Exit rule
 
 - When a PR merges, delete its patch and its line in `series` in one commit,

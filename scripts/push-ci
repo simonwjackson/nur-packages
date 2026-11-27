@@ -10,6 +10,10 @@
 # branch other than main.
 #
 # ci/combined is rebuilt on each run. Never base work on it.
+#
+# If GitHub has not registered the fork's workflows, no CI starts: the script
+# still pushes, prints why on stderr, and exits 0. Upstream's workflows have
+# no push trigger for ci/combined, so a push alone runs nothing.
 set -euo pipefail
 
 dispatch=1
@@ -18,7 +22,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-dispatch) dispatch=0; shift ;;
     --workflow) workflow="$2"; shift 2 ;;
-    -h|--help) sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "push-ci: unknown option $1" >&2; exit 2 ;;
     *) break ;;
   esac
@@ -58,6 +62,15 @@ else
   gh_push "$url" HEAD:refs/heads/ci/combined
 fi
 
+if [ "$dispatch" = 1 ] && ! gh api "repos/$fork/actions/workflows/$workflow" --silent 2>/dev/null; then
+  cat >&2 <<EOF
+push-ci: NO CI RUN. GitHub has not registered $workflow on $fork, so it
+cannot be started on ci/combined, and upstream's workflows do not trigger on
+a push to a branch other than main. ci/combined runs no upstream CI until the
+fork's workflows register. Check: gh api repos/$fork/actions/workflows
+EOF
+  dispatch=0
+fi
 if [ "$dispatch" = 1 ]; then
   gh workflow run "$workflow" -R "$fork" --ref ci/combined
   sleep 5
