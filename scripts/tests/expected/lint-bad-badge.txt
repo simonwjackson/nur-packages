@@ -1,2 +1,0 @@
-bad-badge.md:3: badge (shields.io): https://img.shields.io/badge/build-passing-green
-exit 1

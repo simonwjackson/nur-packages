@@ -1,0 +1,3 @@
+bad-badge-styles.md:3: badge in style shields.io flat, but the first badge is shields.io flat-square; use one style: https://img.shields.io/badge/upstream-2%20waiting-555
+bad-badge-styles.md:5: badge in style /badge.svg, but the first badge is shields.io flat-square; use one style: https://github.com/o/r/actions/workflows/check.yml/badge.svg
+exit 1

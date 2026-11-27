@@ -4,8 +4,8 @@
 //! Checks README (default: README.md at the top of the current repository) and
 //! prints one line per problem: README:LINE: message. It fails on
 //! - an emoji or an emoji :shortcode: in a heading;
-//! - a badge (an image from shields.io, badgen.net and similar, or a
-//!   .../badge.svg);
+//! - badges in more than one style (a shields.io badge's style= counts, as
+//!   does a badge from another service, such as GitHub's .../badge.svg);
 //! - more than one alert (> [!NOTE] and the like);
 //! - an image without alt text;
 //! - a checked-on date ("Checked YYYY-MM-DD") older than the newest update
@@ -87,6 +87,7 @@ fn run() -> Result<bool> {
     let mut problems = Vec::new();
     problems.extend(heading_emoji(&doc));
     problems.extend(images(&doc));
+    problems.extend(badge_styles(&doc));
     problems.extend(alerts(&doc));
     if args.offline {
         eprintln!("lint-readme: offline, so the checked-on date and the generated block were not checked");
@@ -292,9 +293,37 @@ fn images(doc: &Doc) -> Vec<Problem> {
         if image.alt.as_deref().is_none_or(|a| a.trim().is_empty()) {
             problems.push(Problem { line: image.line, message: format!("image without alt text: {}", image.src) });
         }
-        let src = image.src.to_ascii_lowercase();
-        if let Some(host) = BADGE_HOSTS.iter().find(|h| src.contains(*h)) {
-            problems.push(Problem { line: image.line, message: format!("badge ({host}): {}", image.src) });
+    }
+    problems
+}
+
+/// A badge's style: "shields.io flat-square" for a shields.io badge (flat
+/// when it names none), else the service it comes from. None if the image
+/// is not a badge.
+fn badge_style(src: &str) -> Option<String> {
+    let lower = src.to_ascii_lowercase();
+    let host = BADGE_HOSTS.iter().find(|h| lower.contains(*h))?;
+    if *host != "shields.io" {
+        return Some(host.to_string());
+    }
+    let query = lower.split_once('?').map_or("", |(_, q)| q);
+    let style = query.split('&').find_map(|kv| kv.strip_prefix("style=")).unwrap_or("flat");
+    Some(format!("shields.io {style}"))
+}
+
+/// Badges are fine; badges in two styles are not.
+fn badge_styles(doc: &Doc) -> Vec<Problem> {
+    let mut first: Option<String> = None;
+    let mut problems = Vec::new();
+    for image in find_images(doc) {
+        let Some(style) = badge_style(&image.src) else { continue };
+        match &first {
+            None => first = Some(style),
+            Some(expected) if *expected != style => problems.push(Problem {
+                line: image.line,
+                message: format!("badge in style {style}, but the first badge is {expected}; use one style: {}", image.src),
+            }),
+            Some(_) => {}
         }
     }
     problems

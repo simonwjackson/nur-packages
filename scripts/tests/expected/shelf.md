@@ -6,7 +6,45 @@ A fixture for scripts/tests/run.sh.
 
 9 changes sent upstream; 3 merged, 4 waiting, 2 closed. <sub>Checked 2026-01-02.</sub>
 
-## Waiting on upstream
+## My packages
+
+<a href="pkgs/bare"><picture>
+<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
+<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
+</picture></a>
+
+**[bare](pkgs/bare)**
+
+<a href="pkgs/mine"><picture>
+<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
+<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
+</picture></a>
+
+**[mine](pkgs/mine)**<br>
+A tool I wrote; it lives here<br>
+<sub>1.4.0 · x86_64-linux, aarch64-linux</sub>
+
+<a href="pkgs/mine-patched"><picture>
+<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
+<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
+</picture></a>
+
+**[mine-patched](pkgs/mine-patched)**<br>
+Someone else's program that I package, with a local build fix<br>
+<sub>2.0.1 · 1 patch · build-only · x86_64-linux</sub>
+
+## Kept with my patches
+
+<a href="pkgs/carried"><picture>
+<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
+<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
+</picture></a>
+
+**[carried](pkgs/carried)**<br>
+Patches that stay by design<br>
+<sub>2 patches · 1 build-only, 1 incompatible · x86_64-linux, aarch64-linux, x86_64-darwin</sub>
+
+## On their way upstream
 
 <a href="pkgs/mixed"><picture>
 <source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
@@ -21,28 +59,9 @@ Every state at once, with a long description that wraps onto more lines than the
 
 **[waiting-one](pkgs/waiting-one)**<br>
 One patch, one open pull request<br>
-<sub>1 patch · waiting on [#7](https://github.com/up/one/pull/7) · x86_64-linux</sub>
+<sub>0-unstable-2025-12-30 · 1 patch · waiting on [#7](https://github.com/up/one/pull/7) · x86_64-linux</sub>
 
-## Carried for good
-
-<a href="pkgs/carried"><picture>
-<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
-<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
-</picture></a>
-
-**[carried](pkgs/carried)**<br>
-Patches that stay by design<br>
-<sub>2 patches · 1 build-only, 1 incompatible · x86_64-linux, aarch64-linux, x86_64-darwin</sub>
-
-## Already upstream
-
-<a href="pkgs/bare"><picture>
-<source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
-<img width="48" alt="Package icon" src=".github/assets/package-light.svg">
-</picture></a>
-
-**[bare](pkgs/bare)**<br>
-<sub>no patches</sub>
+## Merged upstream
 
 <a href="pkgs/plain"><picture>
 <source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg">
@@ -51,7 +70,7 @@ Patches that stay by design<br>
 
 **[plain](pkgs/plain)**<br>
 Every patch merged; builds upstream as-is<br>
-<sub>no patches · 2 merged · x86_64-linux</sub>
+<sub>2 patches merged · x86_64-linux</sub>
 
 - 2025-12-11 · plain · Fix the second thing · [#6](https://github.com/up/plain/pull/6)
 - 2025-12-02 · plain · Fix the first thing · [#5](https://github.com/up/plain/pull/5)

@@ -15,6 +15,7 @@
         lib = { };
         overlays = { };
         waiting-one = drv "waiting-one" {
+          version = "0-unstable-2025-12-30";
           meta = {
             description = "One patch, one open pull request";
             platforms = [ "x86_64-linux" ];
@@ -43,6 +44,21 @@
           };
         };
         bare = drv "bare" { };
+        mine = drv "mine" {
+          version = "1.4.0";
+          meta = {
+            description = "A tool I wrote; it lives here";
+            platforms = [ "x86_64-linux" "aarch64-linux" ];
+          };
+        };
+        mine-patched = drv "mine-patched" {
+          version = "2.0.1";
+          meta = {
+            description = "Someone else's program that I package, with a local build fix";
+            platforms = [ "x86_64-linux" ];
+          };
+          readme.kind = "own";
+        };
       };
     };
 }

@@ -1,6 +1,6 @@
 # Maintaining
 
-How a patch gets in, stays current, and leaves.
+How a package is kept, and how a patch gets in, stays current, and leaves. A package of my own needs only `package.nix` (and a README.md for its usage); the rest of this page is about patched builds.
 
 ```mermaid
 flowchart TD
@@ -21,10 +21,11 @@ flake.nix            packages, lib.patches and overlays.default
 overlays/            nixpkgs overlays
 pkgs/<package>/
   package.nix        the build
-  upstream.nix       the pinned upstream commit and its hash
-  series             patch file names, one per line, in apply order
+  README.md          its usage; for a patched build, also what each patch
+                     does, its PR, and when it goes
+  upstream.nix       patched builds: the pinned upstream commit and its hash
+  series             patched builds: patch file names, in apply order
   *.patch            one patch per upstream PR, named after the change
-  README.md          what each patch does, its PR, and when it goes
 scripts/             maintenance scripts; each runs directly (Nix shebang)
 scripts/tests/       fixtures and expected output for update-readme and lint-readme
 .github/assets/      the README's package icon, light and dark
@@ -66,30 +67,34 @@ To move to a newer upstream: change `rev` and `hash` in `upstream.nix`, run `exp
 
 It reads:
 
-- each package's `meta.description` (the card's one line) and `meta.platforms`, from the flake's first system;
+- each package's `version`, `meta.description` (the card's one line) and `meta.platforms`, from the flake's first system;
 - each patch named in `series`, for its `Forwarded:` and `Reason:`;
 - the state of each `Forwarded:` PR, from GitHub with `gh`;
 - git history, for commits that delete a `pkgs/*/*.patch` and carry `Applied-Upstream:`.
 
 A package lands in one group:
 
-| Group | When |
+| Group, in page order | When |
 |---|---|
-| Waiting on upstream | at least one patch has `Reason: temporary` |
-| Carried for good | it has patches, and none is temporary |
-| Already upstream | its series is empty; the merged-patch history lists here too |
+| My packages | `passthru.readme.kind = "own"`, or no patches and none ever merged |
+| Kept with my patches | it has patches, and none is temporary |
+| On their way upstream | at least one patch has `Reason: temporary` |
+| Merged upstream | no patches left, and at least one merged; the merged-patch history lists here too |
 
 Empty groups are left out. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its card links to.
 
-A package can give its card a picture with one optional attribute in `package.nix`:
+A package can set its card with one optional attribute in `package.nix`:
 
 ```nix
 passthru.readme = {
   image = "https://github.com/user-attachments/assets/…"; # or a file name in the package folder
   alt = "What the picture shows";                        # needed with image
+  kind = "own";                                          # My packages, whatever its patches
 };
 ```
 
+`kind` is needed only for one of my packages that carries patches, such as a local build fix, or that should stay in My packages after a patch merged.
+
 Without `image`, the card shows the package icon from `.github/assets`.
 
-`scripts/lint-readme` fails on an emoji in a heading, a badge, more than one alert, an image without alt text, a checked-on date older than the latest update of any `Forwarded:` PR, and a generated block that differs from fresh `update-readme` output. `nix flake check` runs the first four (`--offline`); run the full lint before you push.
+`scripts/lint-readme` fails on an emoji in a heading, badges in more than one style, more than one alert, an image without alt text, a checked-on date older than the latest update of any `Forwarded:` PR, and a generated block that differs from fresh `update-readme` output. `nix flake check` runs the first four (`--offline`); run the full lint before you push.

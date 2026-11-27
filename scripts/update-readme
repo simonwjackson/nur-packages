@@ -6,8 +6,8 @@
 //! lines stays as it is.
 //!
 //! It reads, from the repository:
-//! - each package's meta.description, meta.platforms and passthru.readme
-//!   (image, alt), through `nix eval` of the flake;
+//! - each package's version, meta.description, meta.platforms and
+//!   passthru.readme (image, alt, kind), through `nix eval` of the flake;
 //! - each package's series and the DEP-3 fields of each patch in it
 //!   (Forwarded, Reason);
 //! - git history: commits that delete a pkgs/*/*.patch and carry an
@@ -143,9 +143,12 @@ struct Package {
     /// Repository-relative folder, such as pkgs/sms-pc-port; empty when unknown.
     dir: String,
     description: String,
+    version: String,
     platforms: Vec<String>,
     image: String,
     alt: String,
+    /// passthru.readme.kind = "own": one of my packages, whatever its patches.
+    own: bool,
     patches: Vec<Patch>,
 }
 
@@ -176,6 +179,8 @@ let
       (builtins.concatStringsSep " " (builtins.filter builtins.isString (m.platforms or [ ])))
       (r.image or "")
       (r.alt or "")
+      (r.kind or "")
+      (p.version or "")
     ]);
 in
 builtins.concatStringsSep "" (map (n: row n + "\n") names)
@@ -192,9 +197,12 @@ fn read_packages(root: &Path) -> Result<Vec<Package>> {
     let mut packages = Vec::new();
     for line in out.lines() {
         let fields: Vec<String> = line.split('\t').map(unescape).collect();
-        let [name, position, description, platforms, image, alt] = fields.as_slice() else {
+        let [name, position, description, platforms, image, alt, kind, version] = fields.as_slice() else {
             return stop(format!("nix eval printed a row with {} fields", fields.len()));
         };
+        if !matches!(kind.as_str(), "" | "own") {
+            return stop(format!("{name}: passthru.readme.kind is {kind:?}; the only kind is \"own\""));
+        }
         if !image.is_empty() && alt.trim().is_empty() {
             return stop(format!("{name}: passthru.readme.image needs passthru.readme.alt"));
         }
@@ -202,9 +210,11 @@ fn read_packages(root: &Path) -> Result<Vec<Package>> {
             dir: package_dir(root, name, position),
             name: name.clone(),
             description: description.clone(),
+            version: version.clone(),
             platforms: platforms.split_whitespace().map(str::to_string).collect(),
             image: image.clone(),
             alt: alt.clone(),
+            own: kind == "own",
             patches: Vec::new(),
         });
     }
@@ -400,31 +410,47 @@ struct Shelf<'a> {
     date: &'a str,
 }
 
+/// The shelf's groups, in page order: my own packages first, then the
+/// patched builds by where their patches stand.
 #[derive(Clone, Copy, PartialEq, PartialOrd, Eq, Ord)]
 enum Group {
-    Waiting,
+    Own,
     Carried,
+    Waiting,
     Upstream,
 }
 
 impl Group {
-    fn of(package: &Package) -> Group {
-        if package.patches.iter().any(Patch::temporary) {
+    const ALL: [Group; 4] = [Group::Own, Group::Carried, Group::Waiting, Group::Upstream];
+
+    fn of(package: &Package, history: &[Merged]) -> Group {
+        if package.own {
+            Group::Own
+        } else if package.patches.iter().any(Patch::temporary) {
             Group::Waiting
         } else if !package.patches.is_empty() {
             Group::Carried
-        } else {
+        } else if merged_count(package, history) > 0 {
             Group::Upstream
+        } else {
+            // No patches and nothing ever merged: packaged here, not patched.
+            Group::Own
         }
     }
 
     fn heading(self) -> &'static str {
         match self {
-            Group::Waiting => "Waiting on upstream",
-            Group::Carried => "Carried for good",
-            Group::Upstream => "Already upstream",
+            Group::Own => "My packages",
+            Group::Carried => "Kept with my patches",
+            Group::Waiting => "On their way upstream",
+            Group::Upstream => "Merged upstream",
         }
     }
+}
+
+/// How many of this package's patches merged upstream and left.
+fn merged_count(package: &Package, history: &[Merged]) -> usize {
+    history.iter().filter(|m| package.dir.ends_with(&format!("/{}", m.package))).count()
 }
 
 fn render(shelf: &Shelf) -> String {
@@ -433,9 +459,9 @@ fn render(shelf: &Shelf) -> String {
 
     let mut groups: BTreeMap<Group, Vec<&Package>> = BTreeMap::new();
     for package in shelf.packages {
-        groups.entry(Group::of(package)).or_default().push(package);
+        groups.entry(Group::of(package, shelf.history)).or_default().push(package);
     }
-    for group in [Group::Waiting, Group::Carried, Group::Upstream] {
+    for group in Group::ALL {
         let cards = groups.get(&group).map(Vec::as_slice).unwrap_or_default();
         let history = if group == Group::Upstream { shelf.history } else { &[] };
         if cards.is_empty() && history.is_empty() {
@@ -516,18 +542,28 @@ fn card(shelf: &Shelf, package: &Package, group: Group) -> String {
     } else {
         format!("**[{}]({})**", markdown(&package.name), package.dir)
     };
-    let pitch = if package.description.is_empty() { String::new() } else { format!("{}<br>\n", markdown(&package.description)) };
-    format!("{picture}\n\n{name}<br>\n{pitch}<sub>{}</sub>\n", metadata(shelf, package, group))
+    let mut lines = vec![name];
+    if !package.description.is_empty() {
+        lines.push(markdown(&package.description));
+    }
+    let metadata = metadata(shelf, package, group);
+    if !metadata.is_empty() {
+        lines.push(format!("<sub>{metadata}</sub>"));
+    }
+    format!("{picture}\n\n{}\n", lines.join("<br>\n"))
 }
 
-/// "3 patches · waiting on #418, #419, #420 · x86_64-linux"
+/// "2026.11.22 · 3 patches · waiting on #418, #419, #420 · x86_64-linux"
 fn metadata(shelf: &Shelf, package: &Package, group: Group) -> String {
     let mut parts = Vec::new();
-    parts.push(match package.patches.len() {
-        0 => "no patches".to_string(),
-        1 => "1 patch".to_string(),
-        n => format!("{n} patches"),
-    });
+    if !package.version.is_empty() {
+        parts.push(markdown(&package.version));
+    }
+    match package.patches.len() {
+        0 => {}
+        1 => parts.push("1 patch".to_string()),
+        n => parts.push(format!("{n} patches")),
+    }
     let mut by_state: BTreeMap<u8, Vec<(u64, String)>> = BTreeMap::new();
     let mut kept: BTreeMap<&str, usize> = BTreeMap::new();
     for patch in &package.patches {
@@ -558,7 +594,7 @@ fn metadata(shelf: &Shelf, package: &Package, group: Group) -> String {
         });
     }
     if !kept.is_empty() {
-        let kinds: Vec<String> = if group == Group::Waiting {
+        let kinds: Vec<String> = if group == Group::Waiting || kept.len() == 1 {
             kept.keys().map(|reason| reason.to_string()).collect()
         } else {
             kept.iter().map(|(reason, n)| format!("{n} {reason}")).collect()
@@ -566,11 +602,9 @@ fn metadata(shelf: &Shelf, package: &Package, group: Group) -> String {
         let kept_count: usize = kept.values().sum();
         parts.push(if group == Group::Waiting { format!("{kept_count} kept ({})", kinds.join(", ")) } else { kinds.join(", ") });
     }
-    if group == Group::Upstream {
-        let merged = shelf.history.iter().filter(|m| package.dir.ends_with(&format!("/{}", m.package))).count();
-        if merged > 0 {
-            parts.push(format!("{merged} merged"));
-        }
+    let merged = merged_count(package, shelf.history);
+    if merged > 0 {
+        parts.push(if merged == 1 { "1 patch merged".to_string() } else { format!("{merged} patches merged") });
     }
     match package.platforms.len() {
         0 => {}
