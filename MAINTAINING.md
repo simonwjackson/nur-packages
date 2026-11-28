@@ -85,7 +85,7 @@ A package lands in one group:
 | On their way upstream | at least one patch has `Reason: temporary` |
 | Merged upstream | no patches left, and at least one merged; the merged-patch history lists here too |
 
-Empty groups are left out. Each row is a small picture and the name, the package's one line, then its metadata as inline-code pills (kind, version, patches, PRs, platforms), which wrap between pills on a phone. A group with more than five rows (`FOLD_ABOVE` in the script) folds them into a `<details>` whose summary names its packages. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its row links to.
+Empty groups are left out. Each row is a small picture and the name, the package's one line, then its metadata as inline-code pills (kind, version, patches, PRs, platforms), which wrap between pills on a phone. A group shows its first six rows in full (`SHOW_FIRST` in the script); the rest fold into a `<details>` labelled "N more:" with their names. A single leftover row is shown, not folded. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its row links to.
 
 A package can set its row with one optional attribute in `package.nix`:
 

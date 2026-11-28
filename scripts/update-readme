@@ -489,9 +489,11 @@ fn merged_count(package: &Package, history: &[Merged]) -> usize {
     history.iter().filter(|m| package.dir.ends_with(&format!("/{}", m.package))).count()
 }
 
-/// A group with more rows than this folds them into a <details> whose
-/// summary names the packages, so a large collection keeps a short page.
-const FOLD_ABOVE: usize = 5;
+/// A group shows this many rows in full; the rest fold into a <details>
+/// whose summary names them ("2 more: qrsnip, restic-schedules"), so a large
+/// collection keeps a short page and every group still shows its packages.
+/// A single leftover row is shown, not folded.
+const SHOW_FIRST: usize = 6;
 
 /// The package index: the checked-on date, then one row per package under
 /// its group's heading, and the merged-patch history.
@@ -510,21 +512,23 @@ fn render(shelf: &Shelf) -> String {
             continue;
         }
         let _ = writeln!(out, "\n### {}\n", group.heading());
-        let names: Vec<&str> = rows.iter().map(|p| p.name.as_str()).collect();
-        let rows: Vec<String> = rows.iter().map(|package| row(shelf, package, group)).collect();
-        if rows.len() > FOLD_ABOVE {
+        let shown = if rows.len() > SHOW_FIRST + 1 { SHOW_FIRST } else { rows.len() };
+        let (first, rest) = rows.split_at(shown);
+        let first: Vec<String> = first.iter().map(|package| row(shelf, package, group)).collect();
+        out.push_str(&first.join("\n"));
+        if !rest.is_empty() {
+            let names: Vec<&str> = rest.iter().map(|p| p.name.as_str()).collect();
+            let rest: Vec<String> = rest.iter().map(|package| row(shelf, package, group)).collect();
             let _ = writeln!(
                 out,
-                "<details>\n<summary>{}: {}</summary>\n\n{}\n</details>",
-                plural(rows.len(), "package", "packages"),
+                "\n<details>\n<summary>{} more: {}</summary>\n\n{}\n</details>",
+                rest.len(),
                 markdown(&names.join(", ")),
-                rows.join("\n")
+                rest.join("\n")
             );
-        } else {
-            out.push_str(&rows.join("\n"));
         }
         if !history.is_empty() {
-            if !rows.is_empty() {
+            if !first.is_empty() {
                 out.push('\n');
             }
             for entry in history {
