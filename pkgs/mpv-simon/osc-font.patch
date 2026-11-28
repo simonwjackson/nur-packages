@@ -1,0 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Test <test@example.invalid>
+Subject: [PATCH] Use the system UI font in the OSC
+
+A fixture patch.
+
+Forwarded: not-needed
+Reason: incompatible
+---
+ a | 1 +
+
+diff --git a/a b/a

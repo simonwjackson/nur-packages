@@ -1,0 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Test <test@example.invalid>
+Subject: [PATCH] Find fontconfig with pkg-config
+
+A fixture patch.
+
+Forwarded: not-needed
+Reason: build-only
+---
+ a | 1 +
+
+diff --git a/a b/a

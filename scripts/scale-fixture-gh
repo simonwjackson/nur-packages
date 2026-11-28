@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Scale-preview fixture only: stands in for gh, so update-readme can draw the
+# fixture's made-up pull requests. Run it as
+#   GH=scripts/scale-fixture-gh scripts/update-readme
+# Answers only `gh pr view NUMBER -R OWNER/REPO --json state --jq .state`,
+# from scale-fixture-gh.tsv (owner/repo, number, state).
+set -euo pipefail
+[ "$1 $2" = "pr view" ] || { echo "scale-fixture-gh: unexpected: $*" >&2; exit 2; }
+row="$(awk -F'\t' -v r="$5" -v n="$3" '$1 == r && $2 == n' "$(dirname "$0")/scale-fixture-gh.tsv")"
+[ -n "$row" ] || { echo "scale-fixture-gh: no pull request $5#$3" >&2; exit 1; }
+cut -f3 <<<"$row"

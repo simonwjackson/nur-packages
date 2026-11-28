@@ -20,6 +20,12 @@
         sms-pc-port = import ./pkgs/sms-pc-port/patches.nix { inherit (nixpkgs) lib; };
       };
       overlays = import ./overlays;
+      # Scale-preview fixture: every folder in modules/nixos is a module.
+      nixosModules =
+        if builtins.pathExists ./modules/nixos then
+          builtins.mapAttrs (n: _: import (./modules/nixos + "/${n}")) (builtins.readDir ./modules/nixos)
+        else
+          { };
       # The README lint's offline checks, on README.md and on its fixtures.
       # The generated blocks need GitHub and nix, so that check runs only
       # from scripts/lint-readme.

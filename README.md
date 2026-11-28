@@ -7,7 +7,7 @@
 
 <h1 align="center">nur-packages</h1>
 
-<p align="center">Packages I use, built with Nix.</p>
+<p align="center">Packages, modules and fonts I use, built with Nix.</p>
 
 <!-- AUTOGEN:HERO START (scripts/update-readme writes this block) -->
 
@@ -19,7 +19,7 @@
 
 <!-- AUTOGEN:HERO END -->
 
-<p align="center"><a href="#packages">Packages</a> · <a href="USING.md">Using it</a> · <a href="MAINTAINING.md">Maintaining</a></p>
+<p align="center"><a href="#packages">Packages</a> · <a href="USING.md">Using it</a> · <a href="MAINTAINING.md">Maintaining</a> · <a href="https://github.com/nix-community/NUR">NUR</a></p>
 
 ---
 

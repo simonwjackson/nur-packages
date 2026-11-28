@@ -1,0 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Test <test@example.invalid>
+Subject: [PATCH] Support duplex ADF scanners
+
+A fixture patch.
+
+Forwarded: https://github.com/upstream-example/scanrs/pull/214
+Reason: temporary
+---
+ a | 1 +
+
+diff --git a/a b/a
