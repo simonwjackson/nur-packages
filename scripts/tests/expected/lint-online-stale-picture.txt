@@ -1,0 +1,3 @@
+update-readme: .github/assets/hero-light.svg is out of date; run scripts/update-readme
+lint-readme: update-readme failed (exit status: 1)
+exit 1

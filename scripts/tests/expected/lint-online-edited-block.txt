@@ -1,1 +1,2 @@
-exit 0
+README.md:34: generated blocks are out of date; run scripts/update-readme. Here: "### <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\".github/icons/lucide/gamepad-2-dark.svg\"><img src=\".github/icons/lucide/gamepad-2-light.svg\" width=\"20\" align=\"absmiddle\" alt=\"gamepad 2 icon\"></picture> Gamez". Fresh: "### <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\".github/icons/lucide/gamepad-2-dark.svg\"><img src=\".github/icons/lucide/gamepad-2-light.svg\" width=\"20\" align=\"absmiddle\" alt=\"gamepad 2 icon\"></picture> Games"
+exit 1

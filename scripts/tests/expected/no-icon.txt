@@ -1,0 +1,2 @@
+update-readme: .github/icons/lucide/not-copied-light.svg is missing; run scripts/add-icon lucide/not-copied
+exit 1

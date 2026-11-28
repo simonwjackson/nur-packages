@@ -1,0 +1,2 @@
+update-readme: bare: passthru.readme.image is not a field; the fields are category, icon
+exit 1

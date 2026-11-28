@@ -1,0 +1,3 @@
+bad-image-as-text.md:5: text.svg draws text; write it as text in the README
+bad-image-as-text.md:7: badge outside the hero; write it as text: https://img.shields.io/badge/packages-3-555?style=flat-square
+exit 1

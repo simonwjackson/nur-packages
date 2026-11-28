@@ -1,0 +1,3 @@
+bad-themed.md:5: themed image outside a <picture> with a (prefers-color-scheme: dark) source: drawing-light.svg
+bad-themed.md:7: themed image outside a <picture> with a (prefers-color-scheme: dark) source: icon-dark.svg
+exit 1

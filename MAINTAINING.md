@@ -1,6 +1,6 @@
 # Maintaining
 
-How a package is kept, and how a patch gets in, stays current, and leaves. A package of my own needs only `package.nix` (and a README.md for its usage); the rest of this page is about patched builds.
+How a package is kept, and how a patch gets in, stays current, and leaves. A package of my own needs only `package.nix` (and a README.md for its usage); most of this page is about patched builds. [The README](#the-readme) covers what each package declares for the top-level README.
 
 ```mermaid
 flowchart TD
@@ -18,9 +18,12 @@ flowchart TD
 ```
 default.nix          the package set NUR imports; takes { pkgs }
 flake.nix            packages, lib.patches and overlays.default
-overlays/            nixpkgs overlays
+overlays/            nixpkgs overlays; overlays/<name>/readme.nix for one the
+                     README lists
+modules/nixos/<name>/ a NixOS module, with readme.nix (none yet)
+modules/home/<name>/  a Home Manager module, with readme.nix (none yet)
 pkgs/<package>/
-  package.nix        the build
+  package.nix        the build, and passthru.readme
   README.md          its usage; for a patched build, also what each patch
                      does, its PR, and when it goes
   upstream.nix       patched builds: the pinned upstream commit and its hash
@@ -28,8 +31,10 @@ pkgs/<package>/
   *.patch            one patch per upstream PR, named after the change
 scripts/             maintenance scripts; each runs directly (Nix shebang)
 scripts/tests/       fixtures and expected output for update-readme and lint-readme
-.github/assets/      the README's package icon and summary card, light and dark
+.github/assets/      the README's hero picture, light and dark (update-readme draws it)
+.github/icons/       the README's icons, light and dark, and their licences
 .github/workflows/   check.yml: nix flake check on every push
+USING.md             how to use the collection; the README links to it
 ```
 
 ## A patch
@@ -50,7 +55,8 @@ Each patch is one upstream PR, squashed, made with `git format-patch`. It keeps 
 | `export-pr PACKAGE PR` | Makes or refreshes the PR's patch on top of the patches before it in `series`, then checks the later ones still apply. |
 | `push-ci [PACKAGE]` | Applies the series to the pinned commit and pushes it to `ci/combined` on my fork of upstream. |
 | `check-merged [--since DATE] [--limit N]` | Reports each patch whose PR has merged. Exits 1 when there is one. |
-| `update-readme [--stdout] [--date DATE]` | Rewrites the generated block of README.md. See below. |
+| `update-readme [--stdout]` | Rewrites the generated blocks of README.md and draws the hero picture. See below. |
+| `add-icon SET/NAME...` | Copies a Lucide or Simple Icons icon into `.github/icons`, light and dark. See below. |
 | `lint-readme [--offline] [README]` | Checks README.md. See below. |
 | `tests/run.sh [--update]` | Runs both README scripts on the fixtures in `scripts/tests` and compares with `expected/`. |
 
@@ -58,47 +64,73 @@ To move to a newer upstream: change `rev` and `hash` in `upstream.nix`, run `exp
 
 ## When a PR resolves
 
-- **Merged:** delete the patch and its `series` line in one commit, with `Applied-Upstream: commit:<sha>` in the message. That trailer is what puts the patch in the README's "Already upstream" list.
+- **Merged:** delete the patch and its `series` line in one commit, with `Applied-Upstream: commit:<sha>` in the message.
 - **Closed unmerged:** drop the patch, or keep it with `Reason: incompatible` and a link to the decision.
 - **Series empty:** the package builds upstream as-is. Remove it when it's no longer worth keeping.
 
 ## The README
 
-`scripts/update-readme` writes the README's two generated blocks, between the `AUTOGEN:HERO` and `AUTOGEN:PACKAGES` marker comments, and the summary card's SVGs. Run it after any change to a package, a patch or a PR, then commit README.md and `.github/assets/summary-*.svg` with that change. The rest of the README is written by hand.
+The README has a hero, one line about patched packages, a section per category, the run command and a footer. `scripts/update-readme` writes two generated blocks, between the `AUTOGEN:HERO` and `AUTOGEN:PACKAGES` marker comments, and draws the hero picture, `.github/assets/hero-light.svg` and `hero-dark.svg`. Run it after any change to a package, a patch or a PR, then commit README.md and the hero picture with that change. The rest of the README is written by hand.
 
-It reads:
+### What a package declares
 
-- each package's `version`, `meta.description` (the row's one line) and `meta.platforms`, from the flake's first system;
-- each patch named in `series`, for its `Forwarded:` and `Reason:`;
-- the state of each `Forwarded:` PR, from GitHub with `gh`;
-- git history, for commits that delete a `pkgs/*/*.patch` and carry `Applied-Upstream:`;
-- origin's URL, `LICENSE` and `.github/workflows/check.yml`, for the badges.
-
-The hero is a summary card, `.github/assets/summary-light.svg` and `summary-dark.svg`, switched with `<picture>`: the package count, mine against patched, the platforms, one mark per change sent upstream (filled: merged, outlined: waiting, crossed: closed) and the upstream counts. Its text uses GitHub's own system font stack. Under it is one row of shields.io badges in one style: the flake check (when the workflow exists), the last commit and the license. Each is a live query about this repository.
-
-A package lands in one group:
-
-| Group, in page order | When |
-|---|---|
-| My packages | `passthru.readme.kind = "own"`, or no patches and none ever merged |
-| Kept with my patches | it has patches, and none is temporary |
-| On their way upstream | at least one patch has `Reason: temporary` |
-| Merged upstream | no patches left, and at least one merged; the merged-patch history lists here too |
-
-Empty groups are left out. Each row is a small picture and the name, the package's one line, then its metadata as inline-code pills (kind, version, patches, PRs, platforms), which wrap between pills on a phone. A group shows its first six rows in full (`SHOW_FIRST` in the script); the rest fold into a `<details>` labelled "N more:" with their names. A single leftover row is shown, not folded. "Using it" stays generic (`<package>`); usage that belongs to one package goes in that package's own README, which its row links to.
-
-A package can set its row with one optional attribute in `package.nix`:
+Each package says where it goes in its own `package.nix`:
 
 ```nix
 passthru.readme = {
-  image = "https://github.com/user-attachments/assets/…"; # or a file name in the package folder
-  alt = "What the picture shows";                        # needed with image
-  kind = "own";                                          # My packages, whatever its patches
+  category = "games";       # needed: its section
+  icon = "lucide/gamepad";  # optional: lucide/NAME or simple-icons/NAME
 };
 ```
 
-`kind` is needed only for one of my packages that carries patches, such as a local build fix, or that should stay in My packages after a patch merged.
+| `category` | Section |
+|---|---|
+| `applications` | Applications |
+| `tools` | Command-line tools |
+| `desktop` | Desktop and Wayland |
+| `games` | Games |
+| `libraries` | Libraries |
+| `fonts` | Fonts |
 
-Without `image`, the row shows the package icon from `.github/assets`.
+Without `icon`, the entry shows its section's icon. Its line is `meta.description`, written as a sentence that reads on its own; the README adds a full stop when it has none. The README never shows a screenshot or an uploaded image; a picture belongs on the package's own page.
 
-`scripts/lint-readme` fails on an emoji in a heading, badges in more than one style, more than one alert, an image without alt text, `#gh-dark-mode-only` or `#gh-light-mode-only` (use `<picture>`), a checked-on date older than the latest update of any `Forwarded:` PR, and a generated block or summary card that differs from fresh `update-readme` output. `nix flake check` runs the offline rules; `.github/workflows/check.yml` runs `nix flake check` on every push. Run the full lint before you push.
+A NixOS module in `nixosModules`, a Home Manager module in `homeModules` or `homeManagerModules`, and an overlay other than `default` each get an entry in their own section. A module or an overlay has no `meta`, so it declares its line in `readme.nix` in its folder (`modules/nixos/<name>`, `modules/home/<name>` or `overlays/<name>`):
+
+```nix
+{
+  description = "Restic backups on a timer, with an alert when one fails";
+  icon = "lucide/archive";  # optional
+}
+```
+
+### What update-readme writes
+
+It reads:
+
+- each package's `meta.description`, `meta.position` (for its folder) and `passthru.readme`, from the flake's first system, and each module's or overlay's `readme.nix`;
+- each patch named in `series`, for its `Forwarded:` field, and the state of each `Forwarded:` PR, from GitHub with `gh`;
+- git history, for when each entry's folder was added;
+- origin's URL, `LICENSE` and `.github/workflows/check.yml`, for the badges.
+
+The hero block is one row of flat-square shields.io badges in one grey: the package count and the NixOS module count (when there are any), which it writes as static numbers, the flake check's live status from `check.yml`, and the license from the first line of `LICENSE`. Under them, a "New:" line names up to three entries whose folder was added in the 90 days before the latest commit, newest first. Entries that came with the collection's first package never count as new, and the line is left out when no entry is new.
+
+The packages block has a `###` heading with an icon for each section that has entries, in the order of the table above, then NixOS modules, Home Manager modules and Overlays. Under each heading is a tight list, one item per entry, in name order: the icon, the name linked to its folder, the description on the next line, and, for a package with patches, `patched` or `patched · N PRs open` on a third line in `<sub>`. N counts the open GitHub pull requests its patches name. Each item is one source line: a blank line between items would make GitHub draw the list loose.
+
+The hero picture is one box per entry on a shelf, in page order, coloured by section; a patched package's box has a notch. A box's size comes from its name, so it stays the same as other entries come and go. A long collection gets more shelves. The picture holds shapes only, no text.
+
+### Icons
+
+Every icon is an SVG in `.github/icons`, one file for light and one for dark, switched with `<picture>`. Nothing loads from a CDN. `scripts/add-icon lucide/NAME` or `scripts/add-icon simple-icons/NAME` copies one from a pinned release of [Lucide](https://lucide.dev/icons/) (ISC) or [Simple Icons](https://simpleicons.org/) (CC0-1.0) and recolours it to GitHub's text colour for each theme; commit both files. `update-readme` stops and names the command when an entry's icon is missing. `.github/icons/README.md` lists the sources, versions and licences.
+
+### The lint
+
+`scripts/lint-readme` fails on:
+
+- anything in the hero but the illustration, the title, text, badges and links (the hero runs from the top to the first `---`);
+- an image used as text: a badge outside the hero, or a local SVG that draws text;
+- an image without alt text;
+- a light or dark image (`-light.` or `-dark.` in its file name) outside a `<picture>` with a `(prefers-color-scheme: dark)` source, and any `#gh-dark-mode-only` or `#gh-light-mode-only`;
+- an emoji in a heading, badges in more than one style, and more than one alert;
+- generated blocks or a hero picture that differ from fresh `update-readme` output.
+
+`nix flake check` runs every rule but the last, which needs GitHub and nix; `.github/workflows/check.yml` runs `nix flake check` on every push. Run the full lint before you push.

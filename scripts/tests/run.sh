@@ -46,10 +46,12 @@ commit() {
 
 # A git repository with a history: two patches leave plain/ with an
 # Applied-Upstream trailer, one leaves carried/ without one, and mixed/
-# arrives last.
+# arrives last. The icons are the repository's own.
 make_shelf() {
   local repo="$1"
   cp -r "$here/shelf" "$repo"
+  mkdir -p "$repo/.github"
+  cp -r "$here/../../.github/icons" "$repo/.github/icons"
   cd "$repo"
   git init --quiet --initial-branch=main
   git remote add origin https://github.com/example/collection.git
@@ -72,6 +74,8 @@ Applied-Upstream: commit:2222222"
 
 make_empty() {
   cp -r "$here/empty" "$1"
+  mkdir -p "$1/.github"
+  cp -r "$here/../../.github/icons" "$1/.github/icons"
   git -C "$1" init --quiet
   git -C "$1" remote add origin git@github.com:example/empty.git
   (cd "$1" && commit 2026-01-01 "Start")
@@ -85,23 +89,38 @@ main() {
   make_shelf "$work/shelf"
   make_empty "$work/empty"
 
-  # The README, then the summary card's two SVGs.
-  local show='cd "$1" && "$2" --date 2026-01-02 2>/dev/null && cat README.md .github/assets/summary-light.svg .github/assets/summary-dark.svg'
+  # The README, then the hero picture's two SVGs.
+  local show='cd "$1" && "$2" 2>/dev/null && cat README.md .github/assets/hero-light.svg .github/assets/hero-dark.svg'
   check shelf.md bash -c "$show" _ "$work/shelf" "$gen"
   check empty.md bash -c "$show" _ "$work/empty" "$gen"
   check usage.txt "$gen" --bogus
+
+  # What a package must declare: a category, a known field, an icon that
+  # is in .github/icons. Each copy breaks one thing; the message goes to
+  # stderr, so it is captured with it.
+  local fail='cd "$1" && "$2" 2>&1'
+  cp -r "$work/shelf" "$work/no-category"
+  sed -i 's/readme.category = "libraries";/readme = { };/' "$work/no-category/flake.nix"
+  check no-category.txt bash -c "$fail" _ "$work/no-category" "$gen"
+  cp -r "$work/shelf" "$work/old-field"
+  sed -i 's/readme.category = "fonts";/readme = { category = "fonts"; image = "x.png"; };/' "$work/old-field/flake.nix"
+  check old-field.txt bash -c "$fail" _ "$work/old-field" "$gen"
+  cp -r "$work/shelf" "$work/no-icon"
+  sed -i 's|icon = "lucide/gamepad";|icon = "lucide/not-copied";|' "$work/no-icon/flake.nix"
+  check no-icon.txt bash -c "$fail" _ "$work/no-icon" "$gen"
 
   for file in "$here"/lint/*.md; do
     check "lint-$(basename "$file" .md).txt" bash -c 'cd "$1" && "$2" --offline "$3"' _ "$here/lint" "$lint" "$(basename "$file")"
   done
 
-  # Online: the date and the generated block, in the shelf repository.
-  (cd "$work/shelf" && "$gen" --date 2026-01-02)
+  # Online: the generated blocks and the hero picture, in the shelf
+  # repository.
+  (cd "$work/shelf" && "$gen")
   check lint-online-current.txt bash -c 'cd "$1" && "$2" README.md' _ "$work/shelf" "$lint"
-  (cd "$work/shelf" && "$gen" --date 2025-12-31)
-  check lint-online-stale-date.txt bash -c 'cd "$1" && "$2" README.md' _ "$work/shelf" "$lint"
-  (cd "$work/shelf" && "$gen" --date 2026-01-02 && sed -i 's/^## Carried for good$/## Kept/' README.md)
+  (cd "$work/shelf" && "$gen" && sed -i 's/ Games$/ Gamez/' README.md)
   check lint-online-edited-block.txt bash -c 'cd "$1" && "$2" README.md' _ "$work/shelf" "$lint"
+  (cd "$work/shelf" && "$gen" && sed -i 's/fill-opacity="0.85"/fill-opacity="0.5"/' .github/assets/hero-light.svg)
+  check lint-online-stale-picture.txt bash -c 'set -o pipefail; cd "$1" && "$2" README.md 2>&1 | sed "s|^lint-readme: .*/update-readme failed|lint-readme: update-readme failed|"' _ "$work/shelf" "$lint"
 
   [ "$failed" = 0 ] || die "$failed failed"
 }

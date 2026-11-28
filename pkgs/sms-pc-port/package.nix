@@ -148,16 +148,16 @@ stdenv.mkDerivation {
 
   passthru = {
     inherit upstream vulkanDeps runtimeDependencies;
-    # The card picture in the top-level README. Read by scripts/update-readme;
-    # see MAINTAINING.md.
+    # Its section and icon in the top-level README. Read by
+    # scripts/update-readme; see MAINTAINING.md.
     readme = {
-      image = "https://github.com/user-attachments/assets/a182ba80-b8ec-4563-a531-9ec95ab55336";
-      alt = "Delfino Plaza filling a 32:9 window";
+      category = "games";
+      icon = "lucide/gamepad";
     };
   };
 
   meta = {
-    description = "Native PC port of Super Mario Sunshine, patched to fill any window and start in your latest save";
+    description = "Super Mario Sunshine, native, filling any window and docking the HUD to the edges. Bring your own disc";
     longDescription = ''
       Builds the game engine only. It contains no game data: at run time it
       reads the models, textures, levels, music and movies from a disc image

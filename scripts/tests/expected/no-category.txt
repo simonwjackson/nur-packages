@@ -1,0 +1,2 @@
+update-readme: plain: passthru.readme.category is ""; set one of applications, tools, desktop, games, libraries, fonts
+exit 1

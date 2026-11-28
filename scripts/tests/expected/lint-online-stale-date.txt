@@ -1,2 +1,0 @@
-README.md:19: checked on 2025-12-31, but https://github.com/up/one/pull/7 changed at 2026-01-01T10:00:00Z; run scripts/update-readme
-exit 1

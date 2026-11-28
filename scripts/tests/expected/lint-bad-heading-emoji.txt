@@ -1,2 +1,2 @@
-bad-heading-emoji.md:3: emoji '🚀' in a heading
+bad-heading-emoji.md:5: emoji '🚀' in a heading
 exit 1

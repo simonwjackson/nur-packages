@@ -1,0 +1,4 @@
+bad-hero-screenshot.md:3: image in the hero that is neither the illustration nor a badge: https://github.com/user-attachments/assets/shot
+bad-hero-screenshot.md:5: a heading in the hero; the hero holds only the illustration, the title, one line, badges and links
+bad-hero-screenshot.md:7: a list, quote or table in the hero; the hero holds only the illustration, the title, one line, badges and links
+exit 1

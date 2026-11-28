@@ -1,97 +1,42 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
+    <img alt="One box per package on a shelf, coloured by category; patched packages have a notch" src=".github/assets/hero-light.svg" width="100%">
+  </picture>
+</p>
 
-# nur-packages
+<h1 align="center">nur-packages</h1>
 
-Things I package and use: my own, and other people's projects with my changes.
+<p align="center">Packages I use, built with Nix.</p>
 
 <!-- AUTOGEN:HERO START (scripts/update-readme writes this block) -->
 
-<p><picture>
-<source media="(prefers-color-scheme: dark)" srcset=".github/assets/summary-dark.svg">
-<img width="300" alt="1 package: 0 mine · 1 patched · x86_64-linux; 3 changes sent upstream, 0 merged · 3 waiting." src=".github/assets/summary-light.svg">
-</picture></p>
-
-[![flake check](https://img.shields.io/github/actions/workflow/status/simonwjackson/nur-packages/check.yml?branch=main&label=flake%20check&style=flat-square&labelColor=424a53)](https://github.com/simonwjackson/nur-packages/actions/workflows/check.yml)
-[![last commit](https://img.shields.io/github/last-commit/simonwjackson/nur-packages?label=last%20commit&style=flat-square&labelColor=424a53&color=6e7781)](https://github.com/simonwjackson/nur-packages/commits)
-[![license](https://img.shields.io/github/license/simonwjackson/nur-packages?style=flat-square&labelColor=424a53&color=6e7781)](LICENSE)
+<p align="center">
+  <img alt="packages: 1" src="https://img.shields.io/badge/packages-1-555?style=flat-square&amp;color=555">
+  <a href="https://github.com/simonwjackson/nur-packages/actions/workflows/check.yml"><img alt="flake check status" src="https://img.shields.io/github/actions/workflow/status/simonwjackson/nur-packages/check.yml?branch=main&amp;label=flake%20check&amp;style=flat-square&amp;color=555"></a>
+  <a href="LICENSE"><img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-555?style=flat-square&amp;color=555"></a>
+</p>
 
 <!-- AUTOGEN:HERO END -->
 
-[Packages](#packages) · [Using it](#using-it) · [Maintaining](MAINTAINING.md)
+<p align="center"><a href="#packages">Packages</a> · <a href="USING.md">Using it</a> · <a href="MAINTAINING.md">Maintaining</a></p>
 
-</div>
+---
 
-## Packages
-
-Patched builds aren't forks. Each is upstream at a pinned commit with my patches on top, and a patch leaves when upstream merges it. No copyrighted assets; anything that needs them, you supply.
+A few packages carry changes of mine waiting to land upstream; those are marked <sub>patched</sub>.
 
 <!-- AUTOGEN:PACKAGES START (scripts/update-readme writes this block) -->
 
-<sub>Pull requests checked 2026-11-27.</sub>
+### <a name="packages"></a><picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/gamepad-2-dark.svg"><img src=".github/icons/lucide/gamepad-2-light.svg" width="20" align="absmiddle" alt="gamepad 2 icon"></picture> Games
 
-### On their way upstream
-
-<a href="pkgs/sms-pc-port"><img height="28" alt="Delfino Plaza filling a 32:9 window" src="https://github.com/user-attachments/assets/a182ba80-b8ec-4563-a531-9ec95ab55336"></a>&nbsp; **[sms-pc-port](pkgs/sms-pc-port)**<br>
-Native PC port of Super Mario Sunshine, patched to fill any window and start in your latest save<br>
-`patched` `2026.11.22` `3 patches` `waiting on` [`#418`](https://github.com/chasem-dev/sms-pc-port/pull/418) [`#419`](https://github.com/chasem-dev/sms-pc-port/pull/419) [`#420`](https://github.com/chasem-dev/sms-pc-port/pull/420) `x86_64‑linux`
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/gamepad-dark.svg"><img src=".github/icons/lucide/gamepad-light.svg" width="18" align="absmiddle" alt="gamepad icon"></picture> **[sms-pc-port](pkgs/sms-pc-port)**<br>Super Mario Sunshine, native, filling any window and docking the HUD to the edges. Bring your own disc.<br><sub>patched · 3 PRs open</sub>
 
 <!-- AUTOGEN:PACKAGES END -->
 
-## Using it
-
-Run a program without installing it:
+---
 
 ```sh
 nix run github:simonwjackson/nur-packages#<package>
 ```
 
-Or add the collection to a flake:
-
-```nix
-inputs.nur-packages.url = "github:simonwjackson/nur-packages";
-inputs.nur-packages.inputs.nixpkgs.follows = "nixpkgs";
-# then: nur-packages.packages.${system}.<package>
-```
-
-Usage that's specific to one package is on its page, linked from its card.
-
-<details>
-<summary>As an overlay, through NUR, without flakes, or only the patches</summary>
-
-<br>
-
-As a nixpkgs overlay, which adds every package here to `pkgs`:
-
-```nix
-nixpkgs.overlays = [ nur-packages.overlays.default ];
-```
-
-Through [NUR](https://github.com/nix-community/NUR), once this collection is listed there:
-
-```nix
-pkgs.nur.repos.simonwjackson.<package>
-```
-
-From a clone, without flakes:
-
-```sh
-nix-build --arg pkgs 'import <nixpkgs> {}' -A <package>
-```
-
-Only a patched build's patches, in order, for your own build of the same upstream commit:
-
-```nix
-<package>.overrideAttrs (old: {
-  patches = (old.patches or [ ]) ++ nur-packages.lib.patches.<package>;
-})
-```
-
-They apply to the commit pinned in `pkgs/<package>/upstream.nix`. Another commit may need a refresh.
-
-</details>
-
-Issues are off on purpose; bugs go to the project they belong to. A bug in one of my patches goes on its pull request.
-
----
-
-<sub>[Maintaining](MAINTAINING.md) · [MIT](LICENSE) for the Nix code; each package keeps its upstream's license</sub>
+<sub>"Patched" means upstream at a pinned commit plus my changes, not a fork; each change leaves once upstream merges it. [How that works](MAINTAINING.md) · [MIT](LICENSE)</sub>

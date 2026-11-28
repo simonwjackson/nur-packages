@@ -1,5 +1,7 @@
 # Title
 
+---
+
 > [!NOTE]
 > One.
 

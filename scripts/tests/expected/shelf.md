@@ -2,61 +2,116 @@
 
 <!-- AUTOGEN:HERO START (scripts/update-readme writes this block) -->
 
-<p><picture>
-<source media="(prefers-color-scheme: dark)" srcset=".github/assets/summary-dark.svg">
-<img width="300" alt="7 packages: 3 mine · 4 patched · 13 systems; 9 changes sent upstream, 3 merged · 4 waiting · 2 closed." src=".github/assets/summary-light.svg">
-</picture></p>
+<p align="center">
+  <img alt="packages: 7" src="https://img.shields.io/badge/packages-7-555?style=flat-square&amp;color=555">
+  <img alt="NixOS modules: 1" src="https://img.shields.io/badge/NixOS_modules-1-555?style=flat-square&amp;color=555">
+  <a href="https://github.com/example/collection/actions/workflows/check.yml"><img alt="flake check status" src="https://img.shields.io/github/actions/workflow/status/example/collection/check.yml?branch=main&amp;label=flake%20check&amp;style=flat-square&amp;color=555"></a>
+</p>
 
-[![flake check](https://img.shields.io/github/actions/workflow/status/example/collection/check.yml?branch=main&label=flake%20check&style=flat-square&labelColor=424a53)](https://github.com/example/collection/actions/workflows/check.yml)
-[![last commit](https://img.shields.io/github/last-commit/example/collection?label=last%20commit&style=flat-square&labelColor=424a53&color=6e7781)](https://github.com/example/collection/commits)
+<p align="center"><sub>New: <a href="pkgs/mixed">mixed</a></sub></p>
 
 <!-- AUTOGEN:HERO END -->
+
+---
 
 A fixture for scripts/tests/run.sh.
 
 <!-- AUTOGEN:PACKAGES START (scripts/update-readme writes this block) -->
 
-<sub>Pull requests checked 2026-01-02.</sub>
+### <a name="packages"></a><picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/app-window-dark.svg"><img src=".github/icons/lucide/app-window-light.svg" width="20" align="absmiddle" alt="app window icon"></picture> Applications
 
-### My packages
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/app-window-dark.svg"><img src=".github/icons/lucide/app-window-light.svg" width="18" align="absmiddle" alt="app window icon"></picture> **[carried](pkgs/carried)**<br>Patches that stay by design.<br><sub>patched</sub>
 
-<a href="pkgs/bare"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[bare](pkgs/bare)**<br>
-`mine`
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/terminal-dark.svg"><img src=".github/icons/lucide/terminal-light.svg" width="20" align="absmiddle" alt="terminal icon"></picture> Command-line tools
 
-<a href="pkgs/mine"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[mine](pkgs/mine)**<br>
-A tool I wrote; it lives here<br>
-`mine` `1.4.0` `x86_64‑linux` `aarch64‑linux`
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/terminal-dark.svg"><img src=".github/icons/lucide/terminal-light.svg" width="18" align="absmiddle" alt="terminal icon"></picture> **[mine-patched](pkgs/mine-patched)**<br>Someone else's program that I package, with a local build fix.<br><sub>patched</sub>
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/terminal-dark.svg"><img src=".github/icons/lucide/terminal-light.svg" width="18" align="absmiddle" alt="terminal icon"></picture> **[mixed](pkgs/mixed)**<br>Every state at once, with a long description that wraps onto more lines than a phone has room for, and averyveryverylongidentifierwithnobreakpointsthatkeepsgoingandgoing\_with\_under\_scores &lt;and&gt; \*stars\*.<br><sub>patched · 2 PRs open</sub>
 
-<a href="pkgs/mine-patched"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[mine-patched](pkgs/mine-patched)**<br>
-Someone else's program that I package, with a local build fix<br>
-`mine` `2.0.1` `1 patch` `1 build‑only` `x86_64‑linux`
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/monitor-dark.svg"><img src=".github/icons/lucide/monitor-light.svg" width="20" align="absmiddle" alt="monitor icon"></picture> Desktop and Wayland
 
-### Kept with my patches
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/monitor-dark.svg"><img src=".github/icons/lucide/monitor-light.svg" width="18" align="absmiddle" alt="monitor icon"></picture> **[mine](pkgs/mine)**<br>a tool I wrote; it lives here.
 
-<a href="pkgs/carried"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[carried](pkgs/carried)**<br>
-Patches that stay by design<br>
-`patched` `2 patches` `1 build‑only` `1 incompatible` `x86_64‑linux` `aarch64‑linux` `x86_64‑darwin`
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/gamepad-2-dark.svg"><img src=".github/icons/lucide/gamepad-2-light.svg" width="20" align="absmiddle" alt="gamepad 2 icon"></picture> Games
 
-### On their way upstream
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/gamepad-dark.svg"><img src=".github/icons/lucide/gamepad-light.svg" width="18" align="absmiddle" alt="gamepad icon"></picture> **[waiting-one](pkgs/waiting-one)**<br>One patch, one open pull request.<br><sub>patched · 1 PR open</sub>
 
-<a href="pkgs/mixed"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[mixed](pkgs/mixed)**<br>
-Every state at once, with a long description that wraps onto more lines than the card has room for, and averyveryverylongidentifierwithnobreakpointsthatkeepsgoingandgoing\_with\_under\_scores &lt;and&gt; \*stars\*<br>
-`patched` `6 patches` `waiting on` [`#3`](https://github.com/up/mixed/pull/3) [`#12`](https://github.com/up/mixed/pull/12) [`lists.example.org`](https://lists.example.org/archives/patch/42) `merged, patch still here` [`#10`](https://github.com/up/mixed/pull/10) `closed` [`#11`](https://github.com/up/mixed/pull/11) `1 incompatible` `12 systems`
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/library-dark.svg"><img src=".github/icons/lucide/library-light.svg" width="20" align="absmiddle" alt="library icon"></picture> Libraries
 
-<a href="pkgs/waiting-one"><img height="28" alt="A wide screenshot" src="https://github.com/user-attachments/assets/a182ba80-b8ec-4563-a531-9ec95ab55336"></a>&nbsp; **[waiting-one](pkgs/waiting-one)**<br>
-One patch, one open pull request<br>
-`patched` `0‑unstable‑2025‑12‑30` `1 patch` `waiting on` [`#7`](https://github.com/up/one/pull/7) `x86_64‑linux`
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/library-dark.svg"><img src=".github/icons/lucide/library-light.svg" width="18" align="absmiddle" alt="library icon"></picture> **[plain](pkgs/plain)**<br>Every patch merged; builds upstream as-is.
 
-### Merged upstream
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/type-dark.svg"><img src=".github/icons/lucide/type-light.svg" width="20" align="absmiddle" alt="type icon"></picture> Fonts
 
-<a href="pkgs/plain"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/package-dark.svg"><img height="28" alt="Package icon" src=".github/assets/package-light.svg"></picture></a>&nbsp; **[plain](pkgs/plain)**<br>
-Every patch merged; builds upstream as-is<br>
-`upstream` `2 patches merged` `x86_64‑linux`
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/type-dark.svg"><img src=".github/icons/lucide/type-light.svg" width="18" align="absmiddle" alt="type icon"></picture> **[bare](pkgs/bare)**<br>B.
 
-- 2025-12-11 · plain · Fix the second thing · [`#6`](https://github.com/up/plain/pull/6)
-- 2025-12-02 · plain · Fix the first thing · [`#5`](https://github.com/up/plain/pull/5)
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/settings-2-dark.svg"><img src=".github/icons/lucide/settings-2-light.svg" width="20" align="absmiddle" alt="settings 2 icon"></picture> NixOS modules
+
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/gamepad-dark.svg"><img src=".github/icons/lucide/gamepad-light.svg" width="18" align="absmiddle" alt="gamepad icon"></picture> **[backup](modules/nixos/backup)**<br>Backups on a timer.
+
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/house-dark.svg"><img src=".github/icons/lucide/house-light.svg" width="20" align="absmiddle" alt="house icon"></picture> Home Manager modules
+
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/house-dark.svg"><img src=".github/icons/lucide/house-light.svg" width="18" align="absmiddle" alt="house icon"></picture> **[dots](modules/home/dots)**<br>Dotfiles for one user.
+
+### <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/layers-dark.svg"><img src=".github/icons/lucide/layers-light.svg" width="20" align="absmiddle" alt="layers icon"></picture> Overlays
+
+- <picture><source media="(prefers-color-scheme: dark)" srcset=".github/icons/lucide/layers-dark.svg"><img src=".github/icons/lucide/layers-light.svg" width="18" align="absmiddle" alt="layers icon"></picture> **[extra](overlays/extra)**<br>Adds one thing to pkgs.
 
 <!-- AUTOGEN:PACKAGES END -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 134" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,&quot;Noto Sans&quot;,Helvetica,Arial,sans-serif" text-anchor="middle" role="img"><title>7 packages: 3 mine · 4 patched · 13 systems; 9 changes sent upstream, 3 merged · 4 waiting · 2 closed.</title><text x="150" y="30" font-size="22" font-weight="600" fill="#1f2328">7 packages</text><text x="150" y="56" font-size="14" fill="#59636e">3 mine · 4 patched · 13 systems</text><rect x="80" y="70" width="12" height="12" rx="2" fill="#1f2328"/><rect x="96" y="70" width="12" height="12" rx="2" fill="#1f2328"/><rect x="112" y="70" width="12" height="12" rx="2" fill="#1f2328"/><rect x="128.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#1f2328"/><rect x="144.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#1f2328"/><rect x="160.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#1f2328"/><rect x="176.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#1f2328"/><path d="M192.5 70.5l11 11m0-11l-11 11" stroke="#59636e"/><path d="M208.5 70.5l11 11m0-11l-11 11" stroke="#59636e"/><text x="150" y="102" font-size="14" fill="#1f2328">9 changes sent upstream</text><text x="150" y="122" font-size="14" fill="#59636e">3 merged · 4 waiting · 2 closed</text></svg>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 134" font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,&quot;Noto Sans&quot;,Helvetica,Arial,sans-serif" text-anchor="middle" role="img"><title>7 packages: 3 mine · 4 patched · 13 systems; 9 changes sent upstream, 3 merged · 4 waiting · 2 closed.</title><text x="150" y="30" font-size="22" font-weight="600" fill="#f0f6fc">7 packages</text><text x="150" y="56" font-size="14" fill="#9198a1">3 mine · 4 patched · 13 systems</text><rect x="80" y="70" width="12" height="12" rx="2" fill="#f0f6fc"/><rect x="96" y="70" width="12" height="12" rx="2" fill="#f0f6fc"/><rect x="112" y="70" width="12" height="12" rx="2" fill="#f0f6fc"/><rect x="128.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#f0f6fc"/><rect x="144.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#f0f6fc"/><rect x="160.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#f0f6fc"/><rect x="176.5" y="70.5" width="11" height="11" rx="2" fill="none" stroke="#f0f6fc"/><path d="M192.5 70.5l11 11m0-11l-11 11" stroke="#9198a1"/><path d="M208.5 70.5l11 11m0-11l-11 11" stroke="#9198a1"/><text x="150" y="102" font-size="14" fill="#f0f6fc">9 changes sent upstream</text><text x="150" y="122" font-size="14" fill="#9198a1">3 merged · 4 waiting · 2 closed</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" width="1200" height="200">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f6f8fa"/></linearGradient></defs>
+<rect width="1200" height="200" rx="16" fill="url(#g)"/>
+<line x1="60" y1="150" x2="1140" y2="150" stroke="#d0d7de" stroke-width="3" stroke-linecap="round"/>
+<rect x="320.0" y="84.0" width="44.0" height="66.0" rx="5" fill="#3b6fd8" fill-opacity="0.85"/>
+<rect x="325.0" y="92.0" width="34.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<path d="M352.0 84.0L364.0 84.0L364.0 96.0Z" fill="#ffffff" fill-opacity="0.9"/>
+<rect x="374.0" y="92.0" width="34.0" height="58.0" rx="5" fill="#4f9a3a" fill-opacity="0.85"/>
+<rect x="379.0" y="100.0" width="24.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<path d="M396.0 92.0L408.0 92.0L408.0 104.0Z" fill="#ffffff" fill-opacity="0.9"/>
+<rect x="418.0" y="91.0" width="34.0" height="59.0" rx="5" fill="#4f9a3a" fill-opacity="0.85"/>
+<rect x="423.0" y="99.0" width="24.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<path d="M440.0 91.0L452.0 91.0L452.0 103.0Z" fill="#ffffff" fill-opacity="0.9"/>
+<rect x="462.0" y="74.0" width="54.0" height="76.0" rx="5" fill="#2a9bc4" fill-opacity="0.85"/>
+<rect x="467.0" y="82.0" width="44.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<rect x="526.0" y="84.0" width="44.0" height="66.0" rx="5" fill="#d24a63" fill-opacity="0.85"/>
+<rect x="531.0" y="92.0" width="34.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<path d="M558.0 84.0L570.0 84.0L570.0 96.0Z" fill="#ffffff" fill-opacity="0.9"/>
+<rect x="580.0" y="73.0" width="64.0" height="77.0" rx="5" fill="#8a5cd6" fill-opacity="0.85"/>
+<rect x="585.0" y="81.0" width="54.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<rect x="654.0" y="81.0" width="44.0" height="69.0" rx="5" fill="#c78a20" fill-opacity="0.85"/>
+<rect x="659.0" y="89.0" width="34.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<rect x="708.0" y="65.0" width="64.0" height="85.0" rx="5" fill="#5b6b7a" fill-opacity="0.85"/>
+<rect x="713.0" y="73.0" width="54.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<rect x="782.0" y="82.0" width="44.0" height="68.0" rx="5" fill="#5b6b7a" fill-opacity="0.85"/>
+<rect x="787.0" y="90.0" width="34.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+<rect x="836.0" y="86.0" width="44.0" height="64.0" rx="5" fill="#9a6b4b" fill-opacity="0.85"/>
+<rect x="841.0" y="94.0" width="34.0" height="4" rx="2" fill="#ffffff" fill-opacity="0.55"/>
+</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" width="1200" height="200">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#161b22"/><stop offset="1" stop-color="#0d1117"/></linearGradient></defs>
+<rect width="1200" height="200" rx="16" fill="url(#g)"/>
+<line x1="60" y1="150" x2="1140" y2="150" stroke="#30363d" stroke-width="3" stroke-linecap="round"/>
+<rect x="320.0" y="84.0" width="44.0" height="66.0" rx="5" fill="#7aa2f7" fill-opacity="0.85"/>
+<rect x="325.0" y="92.0" width="34.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<path d="M352.0 84.0L364.0 84.0L364.0 96.0Z" fill="#161b22" fill-opacity="0.9"/>
+<rect x="374.0" y="92.0" width="34.0" height="58.0" rx="5" fill="#9ece6a" fill-opacity="0.85"/>
+<rect x="379.0" y="100.0" width="24.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<path d="M396.0 92.0L408.0 92.0L408.0 104.0Z" fill="#161b22" fill-opacity="0.9"/>
+<rect x="418.0" y="91.0" width="34.0" height="59.0" rx="5" fill="#9ece6a" fill-opacity="0.85"/>
+<rect x="423.0" y="99.0" width="24.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<path d="M440.0 91.0L452.0 91.0L452.0 103.0Z" fill="#161b22" fill-opacity="0.9"/>
+<rect x="462.0" y="74.0" width="54.0" height="76.0" rx="5" fill="#7dcfff" fill-opacity="0.85"/>
+<rect x="467.0" y="82.0" width="44.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<rect x="526.0" y="84.0" width="44.0" height="66.0" rx="5" fill="#f7768e" fill-opacity="0.85"/>
+<rect x="531.0" y="92.0" width="34.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<path d="M558.0 84.0L570.0 84.0L570.0 96.0Z" fill="#161b22" fill-opacity="0.9"/>
+<rect x="580.0" y="73.0" width="64.0" height="77.0" rx="5" fill="#bb9af7" fill-opacity="0.85"/>
+<rect x="585.0" y="81.0" width="54.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<rect x="654.0" y="81.0" width="44.0" height="69.0" rx="5" fill="#e0af68" fill-opacity="0.85"/>
+<rect x="659.0" y="89.0" width="34.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<rect x="708.0" y="65.0" width="64.0" height="85.0" rx="5" fill="#a9b1d6" fill-opacity="0.85"/>
+<rect x="713.0" y="73.0" width="54.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<rect x="782.0" y="82.0" width="44.0" height="68.0" rx="5" fill="#a9b1d6" fill-opacity="0.85"/>
+<rect x="787.0" y="90.0" width="34.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+<rect x="836.0" y="86.0" width="44.0" height="64.0" rx="5" fill="#d6a77a" fill-opacity="0.85"/>
+<rect x="841.0" y="94.0" width="34.0" height="4" rx="2" fill="#161b22" fill-opacity="0.55"/>
+</svg>
 exit 0

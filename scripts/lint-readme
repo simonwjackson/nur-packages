@@ -3,21 +3,25 @@
 //!
 //! Checks README (default: README.md at the top of the current repository) and
 //! prints one line per problem: README:LINE: message. It fails on
+//! - anything in the hero but the illustration, the title, text, badges and
+//!   links (the hero runs from the top to the first --- line);
+//! - an image used as text: a badge outside the hero, or a local SVG that
+//!   draws text (<text> or <foreignObject>);
+//! - an image without alt text;
+//! - a themed image (a src with -light. or -dark. in its name) outside a
+//!   <picture> that has a (prefers-color-scheme: dark) source, or one that
+//!   uses #gh-dark-mode-only or #gh-light-mode-only;
 //! - an emoji or an emoji :shortcode: in a heading;
 //! - badges in more than one style (a shields.io badge's style= counts, as
 //!   does a badge from another service, such as GitHub's .../badge.svg);
 //! - more than one alert (> [!NOTE] and the like);
-//! - an image without alt text;
-//! - an image that picks light or dark with #gh-dark-mode-only or
-//!   #gh-light-mode-only, which GitHub has deprecated (use <picture>);
-//! - a checked-on date ("Checked YYYY-MM-DD") older than the newest update
-//!   of a pull request named by a Forwarded: field in pkgs/*/*.patch;
-//! - a generated block that differs from fresh scripts/update-readme output
-//!   (run with the README's own checked-on date).
+//! - generated blocks or a hero picture that differ from fresh
+//!   scripts/update-readme output.
 //!
-//! --offline skips the last two, which need GitHub and nix; `nix flake check`
-//! runs that way. gh is nixpkgs#gh, signed in on this machine (GH names
-//! another program); UPDATE_README names another generator.
+//! --offline skips the last check, which needs GitHub and nix; `nix flake
+//! check` runs that way. The generator asks GitHub with nixpkgs#gh, signed
+//! in on this machine (GH names another program); UPDATE_README names
+//! another generator.
 //!
 //! Exit status: 0 when the README passes, 1 when it does not or a step
 //! fails, 2 on a usage error.
@@ -86,26 +90,19 @@ fn run() -> Result<bool> {
     let text = fs::read_to_string(&path).or_else(|e| stop(format!("cannot read {}: {e}", path.display())))?;
     let doc = Doc::new(&text);
 
+    let root = path.canonicalize().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
     let mut problems = Vec::new();
+    problems.extend(hero(&doc));
+    problems.extend(images(&doc, &root));
     problems.extend(heading_emoji(&doc));
-    problems.extend(images(&doc));
     problems.extend(badge_styles(&doc));
     problems.extend(alerts(&doc));
     if args.offline {
-        eprintln!("lint-readme: offline, so the checked-on date and the generated block were not checked");
+        eprintln!("lint-readme: offline, so the generated blocks were not checked");
     } else {
-        let root = path.canonicalize().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
-        let date = checked_on(&doc);
-        match &date {
-            None => problems.push(Problem { line: 0, message: "no checked-on date (\"Checked YYYY-MM-DD\")".into() }),
-            Some((line, date)) => {
-                problems.extend(stale_date(&root, *line, date)?);
-            }
-        }
-        if let Some((_, date)) = &date {
-            problems.extend(generated_block(&root, &text, date)?);
-        }
+        problems.extend(generated_block(&root, &text)?);
     }
+    problems.sort_by_key(|p| p.line);
 
     let name = path.display();
     for problem in &problems {
@@ -223,6 +220,8 @@ struct Image {
     line: usize,
     alt: Option<String>,
     src: String,
+    /// Inside a <picture> that has a (prefers-color-scheme: dark) source.
+    in_picture: bool,
 }
 
 /// Every image: Markdown ![alt](src) and HTML <img>.
@@ -238,13 +237,26 @@ fn find_images(doc: &Doc) -> Vec<Image> {
             .strip_prefix('(')
             .map(|s| s.split([')', ' ']).next().unwrap_or_default().to_string())
             .unwrap_or_default();
-        images.push(Image { line: doc.line_of(&text, start), alt: Some(alt), src });
+        images.push(Image { line: doc.line_of(&text, start), alt: Some(alt), src, in_picture: false });
     }
     let lower = text.to_ascii_lowercase();
+    // The byte ranges of <picture> elements that switch on a dark source.
+    let mut pictures = Vec::new();
+    for (start, _) in lower.match_indices("<picture") {
+        let end = lower[start..].find("</picture>").map_or(text.len(), |e| start + e);
+        if lower[start..end].contains("prefers-color-scheme: dark") || lower[start..end].contains("prefers-color-scheme:dark") {
+            pictures.push(start..end);
+        }
+    }
     for (start, _) in lower.match_indices("<img") {
         let tag_end = lower[start..].find('>').map_or(text.len(), |e| start + e);
         let tag = &text[start..tag_end];
-        images.push(Image { line: doc.line_of(&text, start), alt: attribute(tag, "alt"), src: attribute(tag, "src").unwrap_or_default() });
+        images.push(Image {
+            line: doc.line_of(&text, start),
+            alt: attribute(tag, "alt"),
+            src: attribute(tag, "src").unwrap_or_default(),
+            in_picture: pictures.iter().any(|r| r.contains(&start)),
+        });
     }
     images.sort_by_key(|i| i.line);
     images
@@ -264,10 +276,11 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
         }
         let value_start = tag.len() - rest.len() + 1;
         let value = tag[value_start..].trim_start();
-        return Some(match value.chars().next() {
-            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or_default().to_string(),
-            _ => value.split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or_default().to_string(),
-        });
+        let raw = match value.chars().next() {
+            Some(q @ ('"' | '\'')) => value[1..].split(q).next().unwrap_or_default(),
+            _ => value.split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or_default(),
+        };
+        return Some(raw.replace("&amp;", "&"));
     }
     None
 }
@@ -289,7 +302,61 @@ const BADGE_HOSTS: &[&str] = &[
     "/badge/",
 ];
 
-fn images(doc: &Doc) -> Vec<Problem> {
+/// The line of the hero's end: the first thematic break (---, *** or ___),
+/// else the end of the file.
+fn hero_end(doc: &Doc) -> usize {
+    doc.lines
+        .iter()
+        .position(|l| {
+            let t: String = l.chars().filter(|c| !c.is_whitespace()).collect();
+            t.len() >= 3 && ["-", "*", "_"].iter().any(|m| t.chars().all(|c| c.to_string() == *m))
+        })
+        .map_or(doc.lines.len(), |i| i + 1)
+}
+
+/// The hero holds the illustration (its first image, in a <picture>), one
+/// title, text, badges and links, and nothing else.
+fn hero(doc: &Doc) -> Vec<Problem> {
+    let end = hero_end(doc);
+    let mut problems = Vec::new();
+    let mut titles = 0;
+    for (i, line) in doc.lines[..end.min(doc.lines.len())].iter().enumerate() {
+        let lower = line.trim_start().to_ascii_lowercase();
+        let heading = heading_text(line).is_some();
+        if lower.starts_with("<h1") || (heading && lower.starts_with("# ")) {
+            titles += 1;
+            if titles > 1 {
+                problems.push(Problem { line: i + 1, message: "a second title in the hero; keep one".into() });
+            }
+        } else if heading {
+            problems.push(Problem { line: i + 1, message: "a heading in the hero; the hero holds only the illustration, the title, one line, badges and links".into() });
+        }
+        for tag in ["<table", "<details", "<video", "<ul", "<ol", "<pre", "<blockquote"] {
+            if lower.contains(tag) {
+                problems.push(Problem { line: i + 1, message: format!("{tag}> in the hero; the hero holds only the illustration, the title, one line, badges and links") });
+            }
+        }
+        let t = lower.trim_end();
+        if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("> ") || t.starts_with("|") {
+            problems.push(Problem { line: i + 1, message: "a list, quote or table in the hero; the hero holds only the illustration, the title, one line, badges and links".into() });
+        }
+    }
+    for (n, image) in find_images(doc).iter().filter(|i| i.line <= end).enumerate() {
+        let illustration = n == 0 && image.in_picture;
+        if !illustration && badge_style(&image.src).is_none() {
+            problems.push(Problem {
+                line: image.line,
+                message: format!("image in the hero that is neither the illustration nor a badge: {}", image.src),
+            });
+        }
+    }
+    problems
+}
+
+/// The rules for every image: alt text, light and dark variants, and no
+/// text drawn as a picture.
+fn images(doc: &Doc, root: &Path) -> Vec<Problem> {
+    let end = hero_end(doc);
     let mut problems = Vec::new();
     for image in find_images(doc) {
         if image.alt.as_deref().is_none_or(|a| a.trim().is_empty()) {
@@ -300,9 +367,37 @@ fn images(doc: &Doc) -> Vec<Problem> {
                 line: image.line,
                 message: format!("#gh-*-mode-only is deprecated; switch light and dark with <picture>: {}", image.src),
             });
+        } else if themed(&image.src) && !image.in_picture {
+            problems.push(Problem {
+                line: image.line,
+                message: format!("themed image outside a <picture> with a (prefers-color-scheme: dark) source: {}", image.src),
+            });
+        }
+        if image.line > end && badge_style(&image.src).is_some() {
+            problems.push(Problem { line: image.line, message: format!("badge outside the hero; write it as text: {}", image.src) });
+        }
+        if let Some(svg) = local_svg(root, &image.src) {
+            let lower = svg.to_ascii_lowercase();
+            if lower.contains("<text") || lower.contains("<foreignobject") {
+                problems.push(Problem { line: image.line, message: format!("{} draws text; write it as text in the README", image.src) });
+            }
         }
     }
     problems
+}
+
+/// A src that names a light or a dark variant of a picture.
+fn themed(src: &str) -> bool {
+    let name = src.rsplit('/').next().unwrap_or(src).to_ascii_lowercase();
+    ["-light.", "-dark.", "_light.", "_dark."].iter().any(|m| name.contains(m))
+}
+
+/// The text of an SVG in the repository that src names, if it is one.
+fn local_svg(root: &Path, src: &str) -> Option<String> {
+    if src.contains("://") || !src.to_ascii_lowercase().ends_with(".svg") {
+        return None;
+    }
+    fs::read_to_string(root.join(src.trim_start_matches("./"))).ok()
 }
 
 /// A badge's style: "shields.io flat-square" for a shields.io badge (flat
@@ -353,85 +448,14 @@ fn alerts(doc: &Doc) -> Vec<Problem> {
     vec![Problem { line: found[1], message: format!("{} alerts (lines {}); keep one at most", found.len(), lines.join(", ")) }]
 }
 
-/// The first "Checked YYYY-MM-DD", any case, and its line.
-fn checked_on(doc: &Doc) -> Option<(usize, String)> {
-    for (i, line) in doc.lines.iter().enumerate() {
-        let lower = line.to_ascii_lowercase();
-        for (at, _) in lower.match_indices("checked ") {
-            let date = line.get(at + 8..at + 18).unwrap_or_default();
-            if is_date(date) {
-                return Some((i + 1, date.to_string()));
-            }
-        }
-    }
-    None
-}
-
-fn stale_date(root: &Path, line: usize, date: &str) -> Result<Vec<Problem>> {
-    let mut newest: Option<(String, String)> = None;
-    for url in forwarded_prs(root)? {
-        let Some((owner_repo, number)) = parse_pr(&url) else { continue };
-        let out = capture(gh().args(["pr", "view", &number, "-R", &owner_repo, "--json", "updatedAt", "--jq", ".updatedAt"]))?;
-        let updated = out.trim().to_string();
-        if newest.as_ref().is_none_or(|(n, _)| updated > *n) {
-            newest = Some((updated, url));
-        }
-    }
-    let Some((updated, url)) = newest else { return Ok(Vec::new()) };
-    // updatedAt is UTC (2026-11-27T16:51:28Z); the checked-on date is a UTC day.
-    if updated.get(..10).unwrap_or_default() > date {
-        return Ok(vec![Problem { line, message: format!("checked on {date}, but {url} changed at {updated}; run scripts/update-readme") }]);
-    }
-    Ok(Vec::new())
-}
-
-/// Every Forwarded: URL in pkgs/*/*.patch.
-fn forwarded_prs(root: &Path) -> Result<Vec<String>> {
-    let mut urls = Vec::new();
-    let Ok(packages) = fs::read_dir(root.join("pkgs")) else { return Ok(urls) };
-    let mut dirs: Vec<PathBuf> = packages.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
-    dirs.sort();
-    for dir in dirs {
-        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-            .or_else(|e| stop(format!("cannot list {}: {e}", dir.display())))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "patch"))
-            .collect();
-        files.sort();
-        for file in files {
-            let text = fs::read_to_string(&file).or_else(|e| stop(format!("cannot read {}: {e}", file.display())))?;
-            let header = text.split("\n---\n").next().unwrap_or_default();
-            if let Some(url) = header.lines().find_map(|l| l.strip_prefix("Forwarded:")) {
-                urls.push(url.trim().to_string());
-            }
-        }
-    }
-    urls.dedup();
-    Ok(urls)
-}
-
-fn parse_pr(url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix("https://github.com/")?;
-    let parts: Vec<&str> = rest.split(['/', '#', '?']).collect();
-    match parts.as_slice() {
-        [owner, repo, "pull", number, ..] if number.bytes().all(|b| b.is_ascii_digit()) => {
-            Some((format!("{owner}/{repo}"), number.to_string()))
-        }
-        _ => None,
-    }
-}
-
-fn generated_block(root: &Path, text: &str, date: &str) -> Result<Vec<Problem>> {
+fn generated_block(root: &Path, text: &str) -> Result<Vec<Problem>> {
     let generator = match std::env::var_os("UPDATE_README") {
         Some(program) => PathBuf::from(program),
         None => root.join("scripts/update-readme"),
     };
-    // The generator works on the repository of its working directory.
-    let fresh = capture(
-        Command::new(&generator)
-            .args(["--stdout", "--date", date])
-            .current_dir(root),
-    )?;
+    // The generator works on the repository of its working directory. With
+    // --stdout it also fails when the hero picture is out of date.
+    let fresh = capture(Command::new(&generator).arg("--stdout").current_dir(root))?;
     if fresh == text {
         return Ok(Vec::new());
     }
@@ -443,7 +467,7 @@ fn generated_block(root: &Path, text: &str, date: &str) -> Result<Vec<Problem>> 
             (Some(a), Some(b)) if a == b => line += 1,
             (a, b) => {
                 let message = format!(
-                    "generated block is out of date; run scripts/update-readme. Here: {:?}. Fresh: {:?}",
+                    "generated blocks are out of date; run scripts/update-readme. Here: {:?}. Fresh: {:?}",
                     a.unwrap_or("(end of file)"),
                     b.unwrap_or("(end of file)")
                 );
@@ -473,10 +497,6 @@ fn git_toplevel(dir: &Path) -> Option<PathBuf> {
     out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
-fn gh() -> Command {
-    Command::new(std::env::var_os("GH").unwrap_or_else(|| "gh".into()))
-}
-
 /// Runs a command and returns its stdout. Its stderr goes to ours.
 fn capture(cmd: &mut Command) -> Result<String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
@@ -490,12 +510,6 @@ fn capture(cmd: &mut Command) -> Result<String> {
     String::from_utf8(out.stdout).or_else(|_| stop(format!("{program} printed text that is not UTF-8")))
 }
 
-fn is_date(text: &str) -> bool {
-    let b = text.as_bytes();
-    b.len() == 10
-        && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,7 +518,7 @@ mod tests {
     fn code_blocks_do_not_count() {
         let doc = Doc::new("# Fine\n```md\n# 🚀 not a heading\n![](x.png)\n```\n");
         assert!(heading_emoji(&doc).is_empty());
-        assert!(images(&doc).is_empty());
+        assert!(images(&doc, Path::new(".")).is_empty());
     }
 
     #[test]
@@ -517,9 +531,19 @@ mod tests {
     }
 
     #[test]
+    fn themes() {
+        assert!(themed(".github/icons/lucide/x-light.svg"));
+        assert!(!themed("pkgs/x/lightning.svg"));
+        let doc = Doc::new("<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"a-dark.svg\"><img alt=\"A\" src=\"a-light.svg\"></picture>\n\n<img alt=\"B\" src=\"b-light.svg\">\n");
+        let found: Vec<bool> = find_images(&doc).iter().map(|i| i.in_picture).collect();
+        assert_eq!(found, vec![true, false]);
+    }
+
+    #[test]
     fn img_alt() {
         assert_eq!(attribute("<img alt=\"A b\" src=x>", "alt").as_deref(), Some("A b"));
         assert_eq!(attribute("<img src=x>", "alt"), None);
+        assert_eq!(attribute("<img src=\"a?b=1&amp;style=x\">", "src").as_deref(), Some("a?b=1&style=x"));
         assert_eq!(attribute("<img data-alt=\"q\" src=x>", "alt"), None);
     }
 }
